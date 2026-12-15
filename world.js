@@ -25,12 +25,21 @@ class CityPhysics extends PhysicsWorld {
 
   build() {
     this.all = this.colliders;
-    for (const c of this.all) {
-      const h = c.half ?? new THREE.Vector3(c.radius, c.halfHeight ?? c.radius, c.radius);
-      const e = k => Math.abs(c.ax[k]) * h.x + Math.abs(c.ay[k]) * h.y + Math.abs(c.az[k]) * h.z;
-      const size = new THREE.Vector3(e('x'), e('y'), e('z'));
-      c.box = new THREE.Box3(c.pos.clone().sub(size), c.pos.clone().add(size));
-    }
+    this.all.forEach(c => this.measure(c));
+  }
+
+  measure(c) {
+    const h = c.half ?? new THREE.Vector3(c.radius, c.halfHeight ?? c.radius, c.radius);
+    const e = k => Math.abs(c.ax[k]) * h.x + Math.abs(c.ay[k]) * h.y + Math.abs(c.az[k]) * h.z;
+    const size = new THREE.Vector3(e('x'), e('y'), e('z'));
+    c.box = new THREE.Box3(c.pos.clone().sub(size), c.pos.clone().add(size));
+  }
+
+  // un bloc en plus, une fois la ville construite
+  addSolid(shape) {
+    this.colliders = this.all;
+    this.measure(this.add(shape));
+    this.center.x = Infinity; // la liste proche est à refaire
   }
 
   // à appeler avant chaque pas de simulation

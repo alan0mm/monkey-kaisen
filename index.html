@@ -11,13 +11,17 @@ canvas{position:fixed;inset:0;display:block}
 #vr:hover{background:#2c3c4d}
 #vr:focus-visible{outline:3px solid #fff;outline-offset:3px}
 #vr[hidden]{display:none}
+#aim{position:fixed;left:50%;top:50%;width:8px;height:8px;margin:-4px;border-radius:50%;background:#fff;box-shadow:0 0 0 2px #0008;pointer-events:none}
+#aim[hidden]{display:none}
 </style>
+<script defer src="https://cdn.jsdelivr.net/npm/peerjs@1.5.5/dist/peerjs.min.js"></script>
 <script type="importmap">
 {"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.180.0/build/three.module.js","three/addons/":"https://cdn.jsdelivr.net/npm/three@0.180.0/examples/jsm/"}}
 </script>
 </head>
 <body>
+<div id="aim" hidden></div>
 <button id="vr" hidden>ENTER VR</button>
-<script type="module" src="main.js?v=5"></script>
+<script type="module" src="main.js?v=7"></script>
 </body>
 </html>

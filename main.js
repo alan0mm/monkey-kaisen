@@ -1,7 +1,9 @@
 import * as THREE from 'three';
 import { GorillaPlayer } from './locomotion.js';
-import { buildWorld, SPAWN } from './world.js?v=4';
-import { Gorilla } from './gorille.js';
+import { buildWorld, SPAWN } from './world.js?v=5';
+import { Gorilla } from './gorille.js?v=3';
+import { Players } from './joueurs.js';
+import { Computer } from './pc.js';
 
 const V = (x, y, z) => new THREE.Vector3(x, y, z);
 
@@ -52,17 +54,59 @@ Gorilla.load('gorille.glb', { handRadius: player.minimumRaycastDistance }).then(
   handMeshes.forEach(mesh => { mesh.visible = false; });
 }).catch(error => console.warn('Singe non chargé, on garde les sphères :', error));
 function poseGorilla() {
-  if (!gorilla) return;
   const yaw = new THREE.Quaternion().setFromAxisAngle(V(0, 1, 0), player.yaw);
-  gorilla.pose(player.head(), yaw.clone().multiply(headRot), player.hands.map((hand, i) => (
-    { position: hand.last, quaternion: yaw.clone().multiply(handPose[i].rot), curl: handPose[i].curl })));
+  const pose = [player.head(), yaw.clone().multiply(headRot), player.hands.map((hand, i) => (
+    { position: hand.last, quaternion: yaw.clone().multiply(handPose[i].rot), curl: handPose[i].curl }))];
+  gorilla?.pose(...pose);
+  return pose;
+}
+
+// --- Multijoueur : le PC de la place, et les autres joueurs -----------------
+const players = new Players(scene, { makeGorilla: () => gorilla?.another() ?? null, onStatus: showStatus });
+const computer = new Computer(scene, physics, {
+  onEnter: code => players.join(code),
+  onQuit: () => players.leave(),
+  onKey: hand => { clickSound(); sources[hand]?.gamepad?.hapticActuators?.[0]?.pulse?.(0.6, 30); },
+});
+computer.load('clavier.glb').then(() => { renderer.shadowMap.needsUpdate = true; }).catch(error => console.error('Clavier non chargé :', error));
+function showStatus() {
+  const { net } = players, text = net.status.toUpperCase();
+  computer.setStatus(players.full ? { text: 'SALLE PLEINE, ESSAIE UN AUTRE CODE', color: '#ff8787', room: null, players: 0 }
+    : players.online ? { text: 'CONNECTÉ', color: '#69db7c', room: net.code, players: players.count }
+      : { text, color: net.code ? '#ffd43b' : '#9aa7b4', room: null, players: 0 });
+}
+let audio = null;
+function clickSound() {
+  try {
+    audio ??= new AudioContext();
+    if (audio.state === 'suspended') audio.resume();
+    const t = audio.currentTime, osc = audio.createOscillator(), gain = audio.createGain();
+    osc.type = 'square';
+    osc.frequency.setValueAtTime(900, t);
+    osc.frequency.exponentialRampToValueAtTime(250, t + 0.04);
+    gain.gain.setValueAtTime(0.08, t);
+    gain.gain.exponentialRampToValueAtTime(0.001, t + 0.05);
+    osc.connect(gain).connect(audio.destination);
+    osc.start(t); osc.stop(t + 0.06);
+  } catch { /* pas de son */ }
+}
+const aimDot = document.getElementById('aim');
+function updateComputer(dt) {
+  const aiming = !vr && document.pointerLockElement === renderer.domElement;
+  if (vr && gorilla) computer.updateHands([0, 1].map(i => gorilla.fingertip(i))); else computer.hideHands();
+  if (aiming) { // la souris vise une touche
+    rig.updateMatrixWorld();
+    computer.updateAim(camera.getWorldPosition(V(0, 0, 0)), camera.getWorldDirection(V(0, 0, 0)));
+  } else computer.updateAim(null);
+  aimDot.hidden = !computer.aim;
+  computer.update(dt);
 }
 
 let vr = false, headYaw = 0, vrReady = false, snapReady = true;
 const look = { yaw: 0, pitch: 0 };
 function respawn() {
   look.yaw = look.pitch = 0;
-  player.teleport(SPAWN, vr ? -headYaw : 0);
+  player.teleport(SPAWN.clone().add(V((Math.random() - 0.5) * 2.4, 0, 0)), vr ? -headYaw : 0);
 }
 
 // --- VR ------------------------------------------------------------------
@@ -124,7 +168,9 @@ addEventListener('mousemove', e => {
   look.pitch = THREE.MathUtils.clamp(look.pitch - e.movementY * 0.0024, -1.5, 1.5);
 });
 renderer.domElement.addEventListener('click', () => {
-  if (!vr) try { renderer.domElement.requestPointerLock()?.catch?.(() => {}); } catch { /* refusé */ }
+  if (vr) return;
+  if (document.pointerLockElement === renderer.domElement) { computer.pressAim(); return; }
+  try { renderer.domElement.requestPointerLock()?.catch?.(() => {}); } catch { /* refusé */ }
 });
 
 function readDesktop(dt) {
@@ -190,7 +236,8 @@ function loop(now, frame) {
   rig.position.copy(player.origin);
   rig.rotation.y = player.yaw;
   handMeshes.forEach((mesh, i) => mesh.position.copy(player.hands[i].last));
-  poseGorilla();
+  players.update(dt, ...poseGorilla());
+  updateComputer(dt);
   sky.position.copy(player.head());
   renderer.render(scene, camera);
 }
@@ -216,4 +263,4 @@ async function checkVR() {
 checkVR();
 navigator.xr?.addEventListener?.('devicechange', checkVR);
 
-window.turbo = { player, physics, keys, look, readDesktop, simulate, respawn, scene, renderer, handPose, headRot, poseGorilla, get gorilla() { return gorilla; } }; // pour le débogage
+window.turbo = { player, physics, keys, look, readDesktop, simulate, respawn, scene, renderer, handPose, headRot, poseGorilla, players, computer, camera, get gorilla() { return gorilla; } }; // pour le débogage

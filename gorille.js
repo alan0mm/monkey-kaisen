@@ -2,6 +2,7 @@
 // Os utilisés : Torse, Tete, et pour chaque bras BrasHaut / AvantBras / Main (_G = gauche, _D = droite).
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+import { clone } from 'three/addons/utils/SkeletonUtils.js';
 
 const SCALE = 0.5;          // le modèle fait environ 2 m de haut : on le réduit de moitié
 const EYES_UP = 1.94;       // hauteur des yeux au-dessus de l'origine du modèle (unités du modèle)
@@ -36,13 +37,18 @@ function twistToward(bone, handQ, amount) {
 export class Gorilla {
   static async load(url, options) {
     const gltf = await new GLTFLoader().loadAsync(url);
-    return new Gorilla(gltf.scene, options);
+    const model = clone(gltf.scene), gorilla = new Gorilla(gltf.scene, options);
+    // un singe de plus, pour un autre joueur : on voit sa tête et son corps reste droit
+    gorilla.another = () => new Gorilla(clone(model), { ...options, hideHead: false, upright: true });
+    return gorilla;
   }
 
   // hideHead : vue à la 1re personne, la caméra est dans la tête
-  constructor(root, { handRadius = 0.05, hideHead = true } = {}) {
+  // upright : le corps tourne avec la tête mais ne se penche pas
+  constructor(root, { handRadius = 0.05, hideHead = true, upright = false } = {}) {
     this.root = root;
     this.handRadius = handRadius;
+    this.upright = upright;
     root.scale.setScalar(SCALE);
     const bones = this.bones = {};
     root.traverse(o => {
@@ -58,6 +64,15 @@ export class Gorilla {
     this.rest = Object.values(bones).map(bone => ({ bone, q: bone.quaternion.clone() }));
     this.arms = SIDES.map(s => this.prepareArm(s));
   }
+
+  // la géométrie et les matières sont partagées entre tous les singes : on ne libère que le squelette
+  dispose() {
+    this.root.removeFromParent();
+    this.root.traverse(o => { if (o.isSkinnedMesh) o.skeleton.dispose(); });
+  }
+
+  // le bout du doigt du milieu, en monde
+  fingertip(i) { return this.bones[`DoigtMid3${i ? 'R' : 'L'}`].localToWorld(new THREE.Vector3(0, 0.15, 0)); }
 
   showHead(on) { this.head.forEach(m => { m.visible = on; }); }
 
@@ -97,7 +112,7 @@ export class Gorilla {
     const { root } = this;
     this.rest.forEach(({ bone, q }) => bone.quaternion.copy(q));
 
-    // le corps est sous la tête et tourne avec le regard (à plat)
+    // l'avant à plat
     const fwd = new THREE.Vector3(0, 0, -1).applyQuaternion(headQuat);
     const up = Y.clone().applyQuaternion(headQuat);
     // tête renversée, ou regard presque vertical : le haut de la tête indique où est l'avant
@@ -105,16 +120,19 @@ export class Gorilla {
     fwd.y = 0;
     if (fwd.lengthSq() < 1e-6) fwd.set(0, 0, -1);
     fwd.normalize();
-    root.rotation.set(0, Math.atan2(fwd.x, fwd.z), 0); // le modèle regarde vers +Z
-    root.position.copy(headPos).addScaledVector(fwd, -EYES_FORWARD * SCALE);
-    root.position.y -= EYES_UP * SCALE;
-    root.updateMatrixWorld(true);
 
-    // la tête du modèle suit le casque (visible seulement de l'extérieur)
-    const bodyQ = root.quaternion.clone(), flip = new THREE.Quaternion().setFromAxisAngle(Y, Math.PI);
-    const { Tete } = this.bones, turn = headQuat.clone().multiply(flip).multiply(bodyQ.invert());
-    Tete.quaternion.copy(worldQuat(Tete.parent).invert().multiply(turn).multiply(worldQuat(Tete)));
-    Tete.updateWorldMatrix(false, true);
+    // mon corps est fixé à ma tête et la suit dans toutes les directions : il reste hors de ma vue.
+    // celui des autres joueurs tourne avec la tête, mais reste droit.
+    const flip = new THREE.Quaternion().setFromAxisAngle(Y, Math.PI); // le modèle regarde vers +Z
+    const bodyQ = this.upright ? new THREE.Quaternion().setFromAxisAngle(Y, Math.atan2(-fwd.x, -fwd.z)) : headQuat;
+    root.quaternion.copy(bodyQ).multiply(flip);
+    root.position.set(0, -EYES_UP, EYES_FORWARD).multiplyScalar(SCALE).applyQuaternion(bodyQ).add(headPos);
+    root.updateMatrixWorld(true);
+    if (this.upright) {
+      const { Tete } = this.bones, turn = headQuat.clone().multiply(bodyQ.clone().invert());
+      Tete.quaternion.copy(worldQuat(Tete.parent).invert().multiply(turn).multiply(worldQuat(Tete)));
+      Tete.updateWorldMatrix(false, true);
+    }
 
     const right = new THREE.Vector3().crossVectors(fwd, Y).normalize();
     hands.forEach((h, i) => this.poseArm(this.arms[i], h, fwd, right));
