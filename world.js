@@ -1,63 +1,105 @@
-// Une baseplate et une petite structure de test.
+// La ville (ville.glb, faite dans Blender) : décor, ciel, lumière et collisions.
 import * as THREE from 'three';
+import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { PhysicsWorld } from './locomotion.js';
+import { SOLIDS } from './ville-collisions.js';
 
-export const SPAWN = new THREE.Vector3(0, 0.9, 8);
-const SIZE = 60;
+export const SPAWN = new THREE.Vector3(0, 0.95, 14); // la tête, sur la place, face au ring
+const SIZE = 154, HEIGHT = 51; // la ville va de -154 à 154 m
+const SKY_TOP = 0x3f86d6, HORIZON = 0xbfe0ff, SUN = new THREE.Vector3(0.35, 0.85, 0.4).normalize();
 
-// Quadrillage : une case = 1 mètre
-function gridMaterial(color, line, width, height) {
-  const canvas = Object.assign(document.createElement('canvas'), { width: 128, height: 128 }), c = canvas.getContext('2d');
-  c.fillStyle = color; c.fillRect(0, 0, 128, 128);
-  c.strokeStyle = line; c.lineWidth = 4; c.strokeRect(0, 0, 128, 128);
-  const map = new THREE.CanvasTexture(canvas);
-  map.wrapS = map.wrapT = THREE.RepeatWrapping;
-  map.repeat.set(width, height);
-  map.colorSpace = THREE.SRGBColorSpace;
-  map.anisotropy = 8;
-  return new THREE.MeshLambertMaterial({ map });
+// Une matière par groupe d'objets de ville.glb ; les couleurs sont dans les sommets.
+const MATERIALS = {
+  mat: new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.85 }),
+  brillant: new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.35, metalness: 0.3 }),
+  lumiere: new THREE.MeshBasicMaterial({ vertexColors: true }),
+  verre: new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.1, transparent: true, opacity: 0.3, depthWrite: false, side: THREE.DoubleSide }),
+  // les lignes blanches sont presque collées à la route : décalées pour ne pas scintiller de loin
+  marquage: new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.7, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -4 }),
+};
+
+// Plus de 1300 blocs : on ne teste que ceux qui sont près du joueur.
+class CityPhysics extends PhysicsWorld {
+  all = [];
+  center = new THREE.Vector3(Infinity, 0, 0);
+
+  build() {
+    this.all = this.colliders;
+    for (const c of this.all) {
+      const h = c.half ?? new THREE.Vector3(c.radius, c.halfHeight ?? c.radius, c.radius);
+      const e = k => Math.abs(c.ax[k]) * h.x + Math.abs(c.ay[k]) * h.y + Math.abs(c.az[k]) * h.z;
+      const size = new THREE.Vector3(e('x'), e('y'), e('z'));
+      c.box = new THREE.Box3(c.pos.clone().sub(size), c.pos.clone().add(size));
+    }
+  }
+
+  // à appeler avant chaque pas de simulation
+  focus(head) {
+    if (head.distanceToSquared(this.center) < 4) return;
+    this.center.copy(head);
+    this.colliders = this.all.filter(c => c.box.distanceToPoint(head) < 8);
+  }
+}
+
+function buildPhysics() {
+  const physics = new CityPhysics();
+  for (const [type, x, y, z, ...v] of SOLIDS) {
+    const pos = new THREE.Vector3(x, y, z), quat = q => q.length ? new THREE.Quaternion(...q).normalize() : undefined;
+    if (type === 'b') physics.add({ type: 'box', pos, half: new THREE.Vector3(...v.slice(0, 3)), quat: quat(v.slice(3)) });
+    else if (type === 'c') physics.add({ type: 'cyl', pos, radius: v[0], halfHeight: v[1], quat: quat(v.slice(2)) });
+    else physics.add({ type: 'sphere', pos, radius: v[0] });
+  }
+  physics.build();
+  return physics;
+}
+
+// Un dégradé (bleu en haut, clair à l'horizon) avec un soleil doux
+function buildSky(scene) {
+  scene.background = new THREE.Color(HORIZON);
+  scene.fog = new THREE.Fog(HORIZON, 100, 420);
+  const sky = new THREE.Mesh(new THREE.SphereGeometry(450, 32, 16), new THREE.ShaderMaterial({
+    uniforms: { top: { value: new THREE.Color(SKY_TOP) }, horizon: { value: new THREE.Color(HORIZON) }, sunDir: { value: SUN } },
+    side: THREE.BackSide, depthWrite: false, fog: false,
+    vertexShader: 'varying vec3 vDir; void main(){ vDir = position; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }',
+    fragmentShader: `uniform vec3 top; uniform vec3 horizon; uniform vec3 sunDir; varying vec3 vDir;
+      void main(){ vec3 d = normalize(vDir); vec3 c = mix(horizon, top, pow(max(d.y, 0.0), 0.6));
+        float s = max(dot(d, sunDir), 0.0); c += vec3(1.0, 0.95, 0.8) * (pow(s, 400.0) * 1.2 + pow(s, 12.0) * 0.12);
+        gl_FragColor = vec4(c, 1.0);
+        #include <colorspace_fragment>
+      }`,
+  }));
+  sky.renderOrder = -1;
+  sky.frustumCulled = false;
+  scene.add(sky);
+  return sky;
+}
+
+// Une seule ombre pour toute la ville, calculée une fois.
+function buildLight(scene) {
+  scene.add(new THREE.HemisphereLight(0xffffff, 0x667078, 1.5));
+  const sun = new THREE.DirectionalLight(0xfff4e0, 2.2), cam = sun.shadow.camera;
+  sun.position.copy(SUN).multiplyScalar(300);
+  sun.castShadow = true;
+  const view = new THREE.Matrix4().lookAt(sun.position, sun.target.position, cam.up).setPosition(sun.position).invert();
+  const box = new THREE.Box3(new THREE.Vector3(-SIZE, 0, -SIZE), new THREE.Vector3(SIZE, HEIGHT, SIZE)).applyMatrix4(view);
+  Object.assign(cam, { left: box.min.x, right: box.max.x, bottom: box.min.y, top: box.max.y, near: -box.max.z - 2, far: -box.min.z + 2 });
+  sun.shadow.mapSize.set(4096, 4096);
+  sun.shadow.bias = -0.0005;
+  sun.shadow.normalBias = 0.08;
+  scene.add(sun);
 }
 
 export function buildWorld(scene) {
-  const physics = new PhysicsWorld();
-
-  function box(x, y, z, w, h, d, color, tilt = 0) {
-    const pos = new THREE.Vector3(x, y, z), quat = new THREE.Quaternion().setFromEuler(new THREE.Euler(tilt, 0, 0));
-    const side = (a, b) => gridMaterial(color, '#00000055', a, b);
-    const x2 = side(d, h), y2 = side(w, d), z2 = side(w, h);
-    const mesh = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), [x2, x2, y2, y2, z2, z2]);
-    mesh.position.copy(pos); mesh.quaternion.copy(quat);
-    mesh.castShadow = mesh.receiveShadow = true;
-    scene.add(mesh);
-    physics.add({ type: 'box', pos, quat, half: new THREE.Vector3(w / 2, h / 2, d / 2) });
-  }
-
-  box(0, -0.5, 0, SIZE, 1, SIZE, '#7d8590'); // baseplate
-
-  // Structure de test : marches, plateforme, rampe, couloir de murs, pilier
-  box(-3, 0.5, 1, 2, 1, 2, '#e8913a');
-  box(-3, 1, -1, 2, 2, 2, '#e8913a');
-  box(0, 1.5, -4, 8, 3, 4, '#4f8fd8');
-  box(2.5, 1.31, 0.53, 2, 0.3, 6, '#58b368', 0.5);
-  box(-1.5, 5, -5.5, 3, 4, 1, '#d8574f');
-  box(7, 2.5, -4, 1, 5, 5, '#d8574f');
-  box(10, 2.5, -4, 1, 5, 5, '#d8574f');
-
-  const pillar = new THREE.Mesh(new THREE.CylinderGeometry(0.4, 0.4, 5, 24), gridMaterial('#d9c24a', '#00000055', 3, 5));
-  pillar.position.set(-7, 2.5, -3);
-  pillar.castShadow = pillar.receiveShadow = true;
-  scene.add(pillar);
-  physics.add({ type: 'cyl', pos: pillar.position.clone(), radius: 0.4, halfHeight: 2.5 });
-
-  scene.background = new THREE.Color(0x8fc4f2);
-  scene.fog = new THREE.Fog(0x8fc4f2, 35, 90);
-  scene.add(new THREE.HemisphereLight(0xffffff, 0x8a8f98, 1.8));
-  const sun = new THREE.DirectionalLight(0xffffff, 2);
-  sun.position.set(12, 22, 14);
-  sun.castShadow = true;
-  Object.assign(sun.shadow.camera, { left: -16, right: 16, top: 16, bottom: -16, near: 1, far: 60 });
-  sun.shadow.mapSize.set(2048, 2048);
-  sun.shadow.normalBias = 0.03;
-  scene.add(sun);
-  return physics;
+  const physics = buildPhysics(), sky = buildSky(scene);
+  buildLight(scene);
+  const ready = new GLTFLoader().loadAsync('ville.glb').then(({ scene: city }) => {
+    city.traverse(o => {
+      if (!o.isMesh) return;
+      o.material = MATERIALS[o.name] ?? MATERIALS.mat;
+      o.castShadow = o.name === 'mat' || o.name === 'brillant';
+      o.receiveShadow = o.name !== 'lumiere';
+    });
+    scene.add(city);
+  });
+  return { physics, sky, ready };
 }

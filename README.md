@@ -1,6 +1,6 @@
 # Monkey Kaisen
 
-Baseplate WebXR pour tester la locomotion de [GorillaLocomotion](https://github.com/Another-Axiom/GorillaLocomotion), en plus rapide, dans le navigateur d'un casque VR.
+Jeu WebXR dans une ville, pour tester la locomotion de [GorillaLocomotion](https://github.com/Another-Axiom/GorillaLocomotion), en plus rapide, dans le navigateur d'un casque VR.
 
 | | VR | Clavier |
 |---|---|---|
@@ -12,7 +12,8 @@ Baseplate WebXR pour tester la locomotion de [GorillaLocomotion](https://github.
 | Plier les doigts | gâchette, grip, B / Y | |
 
 - `locomotion.js` : portage de `Player.cs` et collisions. La vitesse se règle dans `SPEEDS.rapide` (`maxJumpSpeed`, `jumpMultiplier`).
-- `world.js` : la baseplate et la structure de test
+- `ville.glb` : la ville, faite dans Blender ; `ville-collisions.js` : ses collisions
+- `world.js` : charge la ville, ciel, lumière, collisions
 - `gorille.js` + `gorille.glb` : le singe, qui suit la tête et les mains
 - `main.js` : VR, clavier, boucle
 

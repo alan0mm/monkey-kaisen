@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { GorillaPlayer } from './locomotion.js';
-import { buildWorld, SPAWN } from './world.js?v=3';
+import { buildWorld, SPAWN } from './world.js?v=4';
 import { Gorilla } from './gorille.js';
 
 const V = (x, y, z) => new THREE.Vector3(x, y, z);
@@ -16,7 +16,7 @@ renderer.xr.setReferenceSpaceType('local-floor');
 document.body.prepend(renderer.domElement);
 
 const scene = new THREE.Scene();
-const camera = new THREE.PerspectiveCamera(80, 1, 0.05, 200);
+const camera = new THREE.PerspectiveCamera(80, 1, 0.05, 600);
 camera.rotation.order = 'YXZ';
 const rig = new THREE.Group();
 rig.add(camera);
@@ -30,7 +30,8 @@ function resize() {
 addEventListener('resize', resize);
 resize();
 
-const physics = buildWorld(scene);
+const { physics, sky, ready } = buildWorld(scene);
+ready.then(() => { renderer.shadowMap.needsUpdate = true; }).catch(error => console.error('Ville non chargée :', error));
 const player = new GorillaPlayer(physics); // vitesse « rapide » par défaut, voir SPEEDS dans locomotion.js
 
 // Mains : deux sphères, de la taille exacte de la collision (cachées dès que le singe est chargé)
@@ -173,12 +174,13 @@ function readDesktop(dt) {
 const touched = [false, false];
 let previous = 0;
 function simulate(dt) {
+  physics.focus(player.head());
   player.step(dt);
   player.hands.forEach((h, i) => {
     if (vr && h.touching && !touched[i]) sources[i]?.gamepad?.hapticActuators?.[0]?.pulse?.(0.5, 40);
     touched[i] = h.touching;
   });
-  if (player.lastHead.y < -15) respawn(); // tombé de la baseplate
+  if (player.lastHead.y < -15) respawn(); // tombé de la ville
 }
 function loop(now, frame) {
   const dt = Math.min(0.05, Math.max(0.001, (now - previous) / 1000));
@@ -189,6 +191,7 @@ function loop(now, frame) {
   rig.rotation.y = player.yaw;
   handMeshes.forEach((mesh, i) => mesh.position.copy(player.hands[i].last));
   poseGorilla();
+  sky.position.copy(player.head());
   renderer.render(scene, camera);
 }
 respawn();
