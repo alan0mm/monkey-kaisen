@@ -9,9 +9,11 @@ Baseplate WebXR pour tester la locomotion de [GorillaLocomotion](https://github.
 | Grimper | appuyer sur le mur et tirer vers le bas | face au mur, regarder en haut et avancer |
 | Tourner | stick droit | souris (clic pour la capturer) |
 | Retour au départ | A / X | R |
+| Plier les doigts | gâchette, grip, B / Y | |
 
 - `locomotion.js` : portage de `Player.cs` et collisions. La vitesse se règle dans `SPEEDS.rapide` (`maxJumpSpeed`, `jumpMultiplier`).
 - `world.js` : la baseplate et la structure de test
+- `gorille.js` + `gorille.glb` : le singe, qui suit la tête et les mains
 - `main.js` : VR, clavier, boucle
 
 En local : `py -m http.server 8123`, puis http://localhost:8123. Sur un casque, la VR exige une adresse en https.

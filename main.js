@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { GorillaPlayer } from './locomotion.js';
 import { buildWorld, SPAWN } from './world.js?v=3';
+import { Gorilla } from './gorille.js';
 
 const V = (x, y, z) => new THREE.Vector3(x, y, z);
 
@@ -32,12 +33,29 @@ resize();
 const physics = buildWorld(scene);
 const player = new GorillaPlayer(physics); // vitesse « rapide » par défaut, voir SPEEDS dans locomotion.js
 
-// Mains : deux sphères, de la taille exacte de la collision
+// Mains : deux sphères, de la taille exacte de la collision (cachées dès que le singe est chargé)
 const handMeshes = player.hands.map(() => {
   const mesh = new THREE.Mesh(new THREE.SphereGeometry(player.minimumRaycastDistance, 24, 16), new THREE.MeshLambertMaterial({ color: 0xffffff }));
   scene.add(mesh);
   return mesh;
 });
+
+// Le singe : il remplace les deux sphères. « rot » et « curl » viennent des manettes, dans le repère du rig.
+let gorilla = null;
+const headRot = new THREE.Quaternion();
+const handPose = [0, 1].map(() => ({ rot: new THREE.Quaternion(), curl: [0, 0, 0] }));
+const FLAT_HAND = new THREE.Quaternion().setFromAxisAngle(V(1, 0, 0), Math.PI / 4); // au clavier : main à plat, doigts devant
+Gorilla.load('gorille.glb', { handRadius: player.minimumRaycastDistance }).then(g => {
+  gorilla = g;
+  scene.add(g.root);
+  handMeshes.forEach(mesh => { mesh.visible = false; });
+}).catch(error => console.warn('Singe non chargé, on garde les sphères :', error));
+function poseGorilla() {
+  if (!gorilla) return;
+  const yaw = new THREE.Quaternion().setFromAxisAngle(V(0, 1, 0), player.yaw);
+  gorilla.pose(player.head(), yaw.clone().multiply(headRot), player.hands.map((hand, i) => (
+    { position: hand.last, quaternion: yaw.clone().multiply(handPose[i].rot), curl: handPose[i].curl })));
+}
 
 let vr = false, headYaw = 0, vrReady = false, snapReady = true;
 const look = { yaw: 0, pitch: 0 };
@@ -54,6 +72,7 @@ function readXR(frame) {
   const { position: p, orientation: o } = pose.transform;
   const head = V(p.x, p.y, p.z), ahead = V(0, 0, -1).applyQuaternion(tmpQ.set(o.x, o.y, o.z, o.w));
   headYaw = Math.atan2(-ahead.x, -ahead.z);
+  headRot.copy(tmpQ);
   if (vrReady && head.distanceTo(player.headLocal) > 1) { // recentrage du casque : on garde sa place
     const world = player.head();
     player.headLocal.copy(head);
@@ -65,9 +84,13 @@ function readXR(frame) {
     if (i < 0) continue;
     sources[i] = source;
     const hand = frame.getPose(source.gripSpace || source.targetRaySpace, space);
-    if (hand) player.hands[i].local.copy(hand.transform.position);
+    if (hand) {
+      player.hands[i].local.copy(hand.transform.position);
+      handPose[i].rot.copy(hand.transform.orientation);
+    }
     const pad = source.gamepad;
     if (!pad) continue;
+    handPose[i].curl = [pad.buttons[0]?.value ?? 0, pad.buttons[1]?.value ?? 0, pad.buttons[5]?.pressed ? 1 : 0]; // doigts : gâchette, grip, B ou Y
     const down = !!pad.buttons[4]?.pressed; // A ou X : retour au départ
     if (down && !pressed[i] && vrReady) respawn();
     pressed[i] = down;
@@ -107,6 +130,8 @@ function readDesktop(dt) {
   camera.position.set(0, 1.6, 0);
   camera.rotation.set(look.pitch, look.yaw, 0);
   player.headLocal.copy(camera.position);
+  headRot.copy(camera.quaternion);
+  handPose.forEach(h => { h.rot.setFromAxisAngle(V(0, 1, 0), look.yaw).multiply(FLAT_HAND); h.curl.fill(0); });
   const on = (...codes) => codes.some(c => keys.has(c)) ? 1 : 0;
   const mx = on('KeyD', 'ArrowRight') - on('KeyA', 'ArrowLeft'), mz = on('KeyW', 'ArrowUp') - on('KeyS', 'ArrowDown');
   const q = camera.quaternion;
@@ -163,6 +188,7 @@ function loop(now, frame) {
   rig.position.copy(player.origin);
   rig.rotation.y = player.yaw;
   handMeshes.forEach((mesh, i) => mesh.position.copy(player.hands[i].last));
+  poseGorilla();
   renderer.render(scene, camera);
 }
 respawn();
@@ -187,4 +213,4 @@ async function checkVR() {
 checkVR();
 navigator.xr?.addEventListener?.('devicechange', checkVR);
 
-window.turbo = { player, physics, keys, look, readDesktop, simulate, respawn }; // pour le débogage
+window.turbo = { player, physics, keys, look, readDesktop, simulate, respawn, scene, renderer, handPose, headRot, poseGorilla, get gorilla() { return gorilla; } }; // pour le débogage
