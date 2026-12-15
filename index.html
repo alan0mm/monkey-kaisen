@@ -1,0 +1,71 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Turbo Gorille</title>
+<meta name="description" content="Jeu WebXR : cours, saute et grimpe avec tes mains, en version rapide.">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%2312392f'/%3E%3Cpath d='M7 8c1 11 8 17 19 15-3 5-20 5-21-13z' fill='%23ffd21f'/%3E%3C/svg%3E">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Lilita+One&family=Rubik:wght@400;600&display=swap">
+<style>
+*{box-sizing:border-box}
+html,body{margin:0;height:100%;overflow:hidden;background:#ffd39a}
+body{font:17px/1.5 Rubik,system-ui,sans-serif;color:#fff6e0}
+canvas{position:fixed;inset:0;display:block}
+#menu{position:fixed;inset:0 auto 0 0;width:min(440px,100%);padding:clamp(20px,5vh,48px) 32px;background:#12392f;display:flex;flex-direction:column;gap:20px;overflow:auto}
+h1{margin:auto 0 0;font:400 clamp(44px,9vh,68px)/.95 "Lilita One","Arial Black",sans-serif;color:#ffd21f}
+p{margin:0}
+button{font:400 22px/1 "Lilita One","Arial Black",sans-serif;min-height:56px;border:0;border-radius:14px;padding:0 24px;cursor:pointer;background:#ffd21f;color:#12392f}
+button:hover{background:#ffe26b}
+button:disabled{background:#2b5a4d;color:#b9cfc4;cursor:not-allowed}
+button.second{background:none;color:#fff6e0;box-shadow:inset 0 0 0 2px #fff6e0}
+button.second:hover{background:#1d5143}
+:focus-visible{outline:3px solid #a5ecff;outline-offset:3px}
+.play{display:grid;gap:12px}
+#status{font-size:15px;color:#cfe3d6}
+fieldset{border:0;margin:0;padding:0;display:grid;grid-template-columns:repeat(3,1fr);gap:8px}
+legend{padding:0 0 8px;font-weight:600}
+label{position:relative;display:grid;place-items:center;min-height:48px;border-radius:12px;background:#1d5143;cursor:pointer;font-weight:600}
+label:has(:checked){background:#ff7a45;color:#2a0f04}
+label:has(:focus-visible){outline:3px solid #a5ecff;outline-offset:2px}
+label input{position:absolute;opacity:0}
+dl{margin:0 0 auto;display:grid;grid-template-columns:auto 1fr;gap:4px 16px;font-size:15px}
+dt{font-weight:600;color:#ffd21f}dd{margin:0}
+#hud{position:fixed;top:20px;left:20px;background:#12392f;border-radius:14px;padding:12px 18px;font:400 28px/1.1 "Lilita One","Arial Black",sans-serif}
+#count{color:#ffd21f;margin-right:16px}
+#info{font:600 14px/1.5 Rubik,sans-serif}
+#quit{position:fixed;top:20px;right:20px;min-height:44px;font-size:17px}
+body:not([data-mode=desktop]) :is(#hud,#quit){display:none}
+body:not([data-mode=menu]) #menu{display:none}
+</style>
+<script type="importmap">
+{"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.180.0/build/three.module.js","three/addons/":"https://cdn.jsdelivr.net/npm/three@0.180.0/examples/jsm/"}}
+</script>
+</head>
+<body data-mode="menu">
+<main id="menu">
+  <h1>Turbo Gorille</h1>
+  <p>Pas de jambes, juste tes bras. Pousse le sol, agrippe les murs et ramasse les 16 bananes le plus vite possible.</p>
+  <div class="play">
+    <button id="vr" disabled>Entrer en VR</button>
+    <button id="keyboard" class="second">Essayer au clavier</button>
+    <p id="status" role="status">Recherche d'un casque…</p>
+  </div>
+  <fieldset>
+    <legend>Vitesse</legend>
+    <label><input type="radio" name="speed" value="original">Original</label>
+    <label><input type="radio" name="speed" value="rapide" checked>Rapide</label>
+    <label><input type="radio" name="speed" value="turbo">Turbo</label>
+  </fieldset>
+  <dl>
+    <dt>En VR</dt><dd>A/X recommencer, B/Y vitesse, stick droit tourner</dd>
+    <dt>Clavier</dt><dd>ZQSD ou flèches, souris, espace pour sauter, R recommencer, V vitesse</dd>
+    <dt>Grimper</dt><dd>Au clavier, colle-toi au mur, regarde en haut et avance</dd>
+  </dl>
+</main>
+<div id="hud"><span id="count"></span><span id="time"></span><div id="info"></div></div>
+<button id="quit">Menu (Échap puis clic)</button>
+<script type="module" src="main.js"></script>
+</body>
+</html>
