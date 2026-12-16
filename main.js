@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { GorillaPlayer } from './locomotion.js';
 import { buildWorld, SPAWN } from './world.js?v=5';
-import { Gorilla } from './gorille.js?v=3';
+import { Gorilla } from './gorille.js?v=4';
 import { Players } from './joueurs.js';
 import { Computer } from './pc.js';
 

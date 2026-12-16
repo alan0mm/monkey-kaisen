@@ -5,6 +5,7 @@ import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { clone } from 'three/addons/utils/SkeletonUtils.js';
 
 const SCALE = 0.5;          // le modèle fait environ 2 m de haut : on le réduit de moitié
+const BODY_LEAN = 0.5;      // part de l'inclinaison de la tête reprise par le corps (0 = toujours droit, 1 = collé à la tête)
 const EYES_UP = 1.94;       // hauteur des yeux au-dessus de l'origine du modèle (unités du modèle)
 const EYES_FORWARD = 0.24;  // distance des yeux devant l'axe du corps (unités du modèle)
 const ELBOW_FOLLOW = 0.8;   // combien le coude suit la rotation de la main
@@ -38,17 +39,15 @@ export class Gorilla {
   static async load(url, options) {
     const gltf = await new GLTFLoader().loadAsync(url);
     const model = clone(gltf.scene), gorilla = new Gorilla(gltf.scene, options);
-    // un singe de plus, pour un autre joueur : on voit sa tête et son corps reste droit
-    gorilla.another = () => new Gorilla(clone(model), { ...options, hideHead: false, upright: true });
+    // un singe de plus, pour un autre joueur : on voit sa tête et son corps
+    gorilla.another = () => new Gorilla(clone(model), { ...options, firstPerson: false });
     return gorilla;
   }
 
-  // hideHead : vue à la 1re personne, la caméra est dans la tête
-  // upright : le corps tourne avec la tête mais ne se penche pas
-  constructor(root, { handRadius = 0.05, hideHead = true, upright = false } = {}) {
+  // firstPerson : c'est mon singe, la caméra est dans sa tête ; on ne voit que les bras
+  constructor(root, { handRadius = 0.05, firstPerson = true } = {}) {
     this.root = root;
     this.handRadius = handRadius;
-    this.upright = upright;
     root.scale.setScalar(SCALE);
     const bones = this.bones = {};
     root.traverse(o => {
@@ -59,8 +58,11 @@ export class Gorilla {
       if (!bones[name]) throw new Error(`gorille.glb : il manque l'os ${name}`);
     }
     root.updateMatrixWorld(true);
-    this.head = bones.Tete.children.filter(o => o.isMesh);
-    this.showHead(!hideHead);
+    root.traverse(o => { if (o.isMesh && !o.name.startsWith('Bras')) o.visible = !firstPerson; });
+    // du cou aux yeux, dans le repère de la tête (regard vers -Z), et du cou à l'origine du modèle
+    const neck = worldPos(bones.Tete).sub(worldPos(root));
+    this.neckToEyes = new THREE.Vector3(0, EYES_UP * SCALE - neck.y, neck.z - EYES_FORWARD * SCALE);
+    this.neckToRoot = new THREE.Vector3(neck.x, -neck.y, neck.z);
     this.rest = Object.values(bones).map(bone => ({ bone, q: bone.quaternion.clone() }));
     this.arms = SIDES.map(s => this.prepareArm(s));
   }
@@ -73,8 +75,6 @@ export class Gorilla {
 
   // le bout du doigt du milieu, en monde
   fingertip(i) { return this.bones[`DoigtMid3${i ? 'R' : 'L'}`].localToWorld(new THREE.Vector3(0, 0.15, 0)); }
-
-  showHead(on) { this.head.forEach(m => { m.visible = on; }); }
 
   prepareArm(s) {
     const { [`BrasHaut_${s}`]: upper, [`AvantBras_${s}`]: fore, [`Main_${s}`]: hand } = this.bones;
@@ -112,29 +112,23 @@ export class Gorilla {
     const { root } = this;
     this.rest.forEach(({ bone, q }) => bone.quaternion.copy(q));
 
-    // l'avant à plat
-    const fwd = new THREE.Vector3(0, 0, -1).applyQuaternion(headQuat);
-    const up = Y.clone().applyQuaternion(headQuat);
-    // tête renversée, ou regard presque vertical : le haut de la tête indique où est l'avant
-    if (Math.abs(fwd.y) > 0.9) fwd.lerp(up.multiplyScalar(-Math.sign(fwd.y)), (Math.abs(fwd.y) - 0.9) * 10);
-    fwd.y = 0;
-    if (fwd.lengthSq() < 1e-6) fwd.set(0, 0, -1);
-    fwd.normalize();
-
-    // mon corps est fixé à ma tête et la suit dans toutes les directions : il reste hors de ma vue.
-    // celui des autres joueurs tourne avec la tête, mais reste droit.
-    const flip = new THREE.Quaternion().setFromAxisAngle(Y, Math.PI); // le modèle regarde vers +Z
-    const bodyQ = this.upright ? new THREE.Quaternion().setFromAxisAngle(Y, Math.atan2(-fwd.x, -fwd.z)) : headQuat;
-    root.quaternion.copy(bodyQ).multiply(flip);
-    root.position.set(0, -EYES_UP, EYES_FORWARD).multiplyScalar(SCALE).applyQuaternion(bodyQ).add(headPos);
+    // Le corps pend sous le cou. Il tourne à fond avec la tête, et se penche d'une partie seulement.
+    // La rotation à plat est extraite du quaternion : elle reste stable même en regardant tout en haut ou tout en bas.
+    const yaw = new THREE.Quaternion(0, headQuat.y, 0, headQuat.w);
+    if (yaw.lengthSq() < 1e-6) yaw.copy(this.lastYaw ?? yaw.identity()); else yaw.normalize();
+    this.lastYaw = yaw.clone();
+    const bodyQ = yaw.clone().slerp(headQuat, BODY_LEAN);
+    const neck = this.neckToEyes.clone().applyQuaternion(headQuat).negate().add(headPos);
+    root.quaternion.copy(bodyQ).multiply(new THREE.Quaternion().setFromAxisAngle(Y, Math.PI)); // le modèle regarde vers +Z
+    root.position.copy(this.neckToRoot).applyQuaternion(bodyQ).add(neck);
     root.updateMatrixWorld(true);
-    if (this.upright) {
-      const { Tete } = this.bones, turn = headQuat.clone().multiply(bodyQ.clone().invert());
-      Tete.quaternion.copy(worldQuat(Tete.parent).invert().multiply(turn).multiply(worldQuat(Tete)));
-      Tete.updateWorldMatrix(false, true);
-    }
 
-    const right = new THREE.Vector3().crossVectors(fwd, Y).normalize();
+    // la tête du modèle suit le casque, autour du cou
+    const { Tete } = this.bones, turn = headQuat.clone().multiply(bodyQ.clone().invert());
+    Tete.quaternion.copy(worldQuat(Tete.parent).invert().multiply(turn).multiply(worldQuat(Tete)));
+    Tete.updateWorldMatrix(false, true);
+
+    const fwd = new THREE.Vector3(0, 0, -1).applyQuaternion(bodyQ), right = X.clone().applyQuaternion(bodyQ);
     hands.forEach((h, i) => this.poseArm(this.arms[i], h, fwd, right));
   }
 
