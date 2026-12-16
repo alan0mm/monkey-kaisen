@@ -1,8 +1,9 @@
 import * as THREE from 'three';
 import { GorillaPlayer } from './locomotion.js';
 import { buildWorld, SPAWN } from './world.js?v=5';
-import { Gorilla } from './gorille.js?v=4';
-import { Players } from './joueurs.js';
+import { Gorilla } from './gorille.js?v=6';
+import { Players } from './joueurs.js?v=2';
+import { Fight } from './bagarre.js';
 import { Computer } from './pc.js';
 
 const V = (x, y, z) => new THREE.Vector3(x, y, z);
@@ -54,11 +55,19 @@ Gorilla.load('gorille.glb', { handRadius: player.minimumRaycastDistance }).then(
   handMeshes.forEach(mesh => { mesh.visible = false; });
 }).catch(error => console.warn('Singe non chargé, on garde les sphères :', error));
 function poseGorilla() {
-  const yaw = new THREE.Quaternion().setFromAxisAngle(V(0, 1, 0), player.yaw);
-  const pose = [player.head(), yaw.clone().multiply(headRot), player.hands.map((hand, i) => (
-    { position: hand.last, quaternion: yaw.clone().multiply(handPose[i].rot), curl: handPose[i].curl }))];
+  if (fight.ko) {
+    const { eyes, headQuat, hands, bodyQuat } = fight.ragdoll.pose();
+    gorilla.pose(eyes, headQuat, hands, bodyQuat);
+    return [eyes, headQuat, hands, bodyQuat];
+  }
+  const pose = livePose();
   gorilla?.pose(...pose);
   return pose;
+}
+function livePose() {
+  const yaw = new THREE.Quaternion().setFromAxisAngle(V(0, 1, 0), player.yaw);
+  return [player.head(), yaw.clone().multiply(headRot), player.hands.map((hand, i) => (
+    { position: hand.last, quaternion: yaw.clone().multiply(handPose[i].rot), curl: handPose[i].curl }))];
 }
 
 // --- Multijoueur : le PC de la place, et les autres joueurs -----------------
@@ -76,24 +85,35 @@ function showStatus() {
       : { text, color: net.code ? '#ffd43b' : '#9aa7b4', room: null, players: 0 });
 }
 let audio = null;
-function clickSound() {
+function clickSound() { sound(900, 250, 0.05, 0.08, 'square'); }
+function sound(from, to, length, volume, type) {
   try {
     audio ??= new AudioContext();
     if (audio.state === 'suspended') audio.resume();
     const t = audio.currentTime, osc = audio.createOscillator(), gain = audio.createGain();
-    osc.type = 'square';
-    osc.frequency.setValueAtTime(900, t);
-    osc.frequency.exponentialRampToValueAtTime(250, t + 0.04);
-    gain.gain.setValueAtTime(0.08, t);
-    gain.gain.exponentialRampToValueAtTime(0.001, t + 0.05);
+    osc.type = type;
+    osc.frequency.setValueAtTime(from, t);
+    osc.frequency.exponentialRampToValueAtTime(to, t + length * 0.8);
+    gain.gain.setValueAtTime(volume, t);
+    gain.gain.exponentialRampToValueAtTime(0.001, t + length);
     osc.connect(gain).connect(audio.destination);
-    osc.start(t); osc.stop(t + 0.06);
+    osc.start(t); osc.stop(t + length + 0.01);
   } catch { /* pas de son */ }
 }
+// --- Bagarre : taper, tomber K.O., ramasser ----------------------------------
+const buzz = (i, strength, ms) => sources[i]?.gamepad?.hapticActuators?.[0]?.pulse?.(strength, ms);
+const fight = new Fight({
+  player, players, physics, gorilla: () => gorilla,
+  onPunch: i => { sound(220, 60, 0.12, 0.35, 'triangle'); buzz(i, 0.9, 60); },
+  onHurt: force => { sound(150, 45, 0.16, 0.4, 'triangle'); buzz(0, 0.3 + force * 0.6, 90); buzz(1, 0.3 + force * 0.6, 90); },
+  onKO: () => { sound(320, 35, 0.7, 0.4, 'sawtooth'); buzz(0, 1, 400); buzz(1, 1, 400); },
+  onGrab: i => { sound(300, 420, 0.07, 0.15, 'triangle'); buzz(i, 0.5, 40); },
+});
+fight.livePose = livePose;
 const aimDot = document.getElementById('aim');
 function updateComputer(dt) {
-  const aiming = !vr && document.pointerLockElement === renderer.domElement;
-  if (vr && gorilla) computer.updateHands([0, 1].map(i => gorilla.fingertip(i))); else computer.hideHands();
+  const aiming = !vr && !fight.ko && document.pointerLockElement === renderer.domElement;
+  if (vr && gorilla && !fight.ko) computer.updateHands([0, 1].map(i => gorilla.fingertip(i))); else computer.hideHands();
   if (aiming) { // la souris vise une touche
     rig.updateMatrixWorld();
     computer.updateAim(camera.getWorldPosition(V(0, 0, 0)), camera.getWorldDirection(V(0, 0, 0)));
@@ -110,7 +130,7 @@ function respawn() {
 }
 
 // --- VR ------------------------------------------------------------------
-const pressed = [false, false], sources = [null, null], tmpQ = new THREE.Quaternion();
+const pressed = [false, false], gripped = [false, false], sources = [null, null], tmpQ = new THREE.Quaternion();
 function readXR(frame) {
   const space = renderer.xr.getReferenceSpace(), pose = space && frame.getViewerPose(space);
   if (!pose) return false;
@@ -136,8 +156,11 @@ function readXR(frame) {
     const pad = source.gamepad;
     if (!pad) continue;
     handPose[i].curl = [pad.buttons[0]?.value ?? 0, pad.buttons[1]?.value ?? 0, pad.buttons[5]?.pressed ? 1 : 0]; // doigts : gâchette, grip, B ou Y
+    const grip = pad.buttons[1]?.value ?? 0; // grip : ramasser un joueur K.O., relâcher pour le lancer
+    if (!gripped[i] && grip > 0.6) { gripped[i] = true; fight.grab(i, player.hands[i].last, 0.35); }
+    else if (gripped[i] && grip < 0.4) { gripped[i] = false; fight.release(i); }
     const down = !!pad.buttons[4]?.pressed; // A ou X : retour au départ
-    if (down && !pressed[i] && vrReady) respawn();
+    if (down && !pressed[i] && vrReady && !fight.ko) respawn();
     pressed[i] = down;
     if (i === 1) {
       const x = pad.axes[2] ?? pad.axes[0] ?? 0;
@@ -151,13 +174,17 @@ function readXR(frame) {
 
 // --- Clavier + souris : des bras simulés, même physique -------------------
 const keys = new Set();
-let stroke = 0, jump = 0;
+let stroke = 0, jump = 0, punch = 0, punchHand = 0;
 addEventListener('keydown', e => {
   if (vr) return;
   if (['Space', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'].includes(e.code)) e.preventDefault();
   if (e.repeat) return;
   keys.add(e.code);
-  if (e.code === 'KeyR') respawn();
+  if (e.code === 'KeyR' && !fight.ko) respawn();
+  if (e.code === 'KeyE') { // ramasser un joueur K.O., puis le lancer devant soi
+    if (fight.holding) fight.release(1, camera.getWorldDirection(V(0, 0, 0)).multiplyScalar(7).add(V(0, 2.5, 0)));
+    else fight.grab(1, player.head(), 1.8);
+  }
   if (e.code === 'Space' && jump <= 0) jump = 0.34;
 });
 addEventListener('keyup', e => keys.delete(e.code));
@@ -169,7 +196,10 @@ addEventListener('mousemove', e => {
 });
 renderer.domElement.addEventListener('click', () => {
   if (vr) return;
-  if (document.pointerLockElement === renderer.domElement) { computer.pressAim(); return; }
+  if (document.pointerLockElement === renderer.domElement) {
+    if (!computer.pressAim() && punch <= 0 && !fight.ko) { punch = 0.28; punchHand = fight.holding ? 0 : 1 - punchHand; }
+    return;
+  }
   try { renderer.domElement.requestPointerLock()?.catch?.(() => {}); } catch { /* refusé */ }
 });
 
@@ -186,11 +216,18 @@ function readDesktop(dt) {
   const dir = V(mx, 0, -mz).applyQuaternion(q), moving = dir.lengthSq() > 0;
   if (moving) { dir.normalize(); stroke += dt / 0.62; } else stroke = 0;
   jump = Math.max(0, jump - dt);
+  punch = Math.max(0, punch - dt);
   // regard vers le haut face à un mur : on reste plaqué et on tire vers le bas
   const wall = moving && mz > 0 && jump <= 0 && look.pitch > 0.5 ? physics.rayCast(player.head(), V(down.x, 0, down.z), 0.8) : null;
   if (wall) player.velocity.addScaledVector(wall.normal, -2.5 - player.velocity.dot(wall.normal));
   player.hands.forEach((hand, i) => {
     const side = i ? 1 : -1, p = (stroke + i * 0.5) % 1;
+    const hitting = punch > 0.1 && punchHand === i, carrying = fight.holding?.hand === i;
+    if (hitting || carrying) { // coup de poing tout droit, ou bras tendu pour porter
+      const front = V(side * (hitting ? 0.05 : 0.2), hitting ? -0.12 : -0.15, hitting ? -0.95 : -0.6).applyQuaternion(q);
+      hand.local.lerp(front.add(camera.position), 1 - Math.exp(-(hitting ? 26 : 16) * dt));
+      return;
+    }
     if (wall) {
       const pull = p < 0.5;
       const grip = camera.position.clone().addScaledVector(right, side * 0.22)
@@ -221,12 +258,13 @@ const touched = [false, false];
 let previous = 0;
 function simulate(dt) {
   physics.focus(player.head());
-  player.step(dt);
+  if (fight.ko) fight.stepKO(dt); else player.step(dt);
+  fight.update(dt);
   player.hands.forEach((h, i) => {
     if (vr && h.touching && !touched[i]) sources[i]?.gamepad?.hapticActuators?.[0]?.pulse?.(0.5, 40);
     touched[i] = h.touching;
   });
-  if (player.lastHead.y < -15) respawn(); // tombé de la ville
+  if (player.lastHead.y < -15) { fight.wake(); respawn(); } // tombé de la ville
 }
 function loop(now, frame) {
   const dt = Math.min(0.05, Math.max(0.001, (now - previous) / 1000));
@@ -236,7 +274,8 @@ function loop(now, frame) {
   rig.position.copy(player.origin);
   rig.rotation.y = player.yaw;
   handMeshes.forEach((mesh, i) => mesh.position.copy(player.hands[i].last));
-  players.update(dt, ...poseGorilla());
+  const [head, headQuat, hands, bodyQuat] = poseGorilla();
+  players.update(dt, head, headQuat, hands, bodyQuat, fight.state());
   updateComputer(dt);
   sky.position.copy(player.head());
   renderer.render(scene, camera);
@@ -263,4 +302,4 @@ async function checkVR() {
 checkVR();
 navigator.xr?.addEventListener?.('devicechange', checkVR);
 
-window.turbo = { player, physics, keys, look, readDesktop, simulate, respawn, scene, renderer, handPose, headRot, poseGorilla, players, computer, camera, get gorilla() { return gorilla; } }; // pour le débogage
+window.turbo = { player, physics, keys, look, readDesktop, simulate, respawn, scene, renderer, handPose, headRot, poseGorilla, players, fight, loop, computer, camera, get gorilla() { return gorilla; } }; // pour le débogage

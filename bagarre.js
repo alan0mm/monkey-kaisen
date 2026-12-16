@@ -1,0 +1,159 @@
+// La bagarre : taper les autres joueurs, tomber K.O. au bout de quelques coups, ramasser et lancer les K.O.
+// Celui qui tape annonce le coup ; celui qui est tapé compte ses coups et calcule sa propre chute.
+import * as THREE from 'three';
+import { Ragdoll, grabPoints } from './ragdoll.js';
+
+export const HITS_TO_KO = 5;  // nombre de coups avant de tomber
+const KO_TIME = 8;            // durée du K.O. (s)
+const SAFE_TIME = 2;          // après le réveil, on ne peut pas être tapé (s)
+const FORGET_TIME = 10;       // sans nouveau coup, le compteur revient à zéro (s)
+const PUNCH_SPEED = 1.8;      // vitesse minimale de la main, par rapport à son propre corps (m/s)
+const HIT_RADIUS = 0.25, COOLDOWN = 0.35, BODY_LENGTH = 0.4;
+const REACH = 4;              // au-delà, un coup ou une prise reçus ne comptent pas (m, avec de la marge pour le réseau)
+const MAX_THROW = 12;
+
+const V = (x, y, z) => new THREE.Vector3(x, y, z);
+const now = () => performance.now() / 1000;
+
+export class Fight {
+  // gorilla() : mon singe ; onPunch(main), onHurt(force), onKO(), onGrab(main) : sons et vibrations
+  constructor({ player, players, physics, gorilla, onPunch, onHurt, onKO, onGrab }) {
+    Object.assign(this, { player, players, physics, gorilla, onPunch, onHurt, onKO, onGrab,
+      hits: 0, lastHit: 0, ragdoll: null, wakeAt: 0, safeUntil: 0, holder: null, holding: null, lastFrom: new Map(), lastPunch: new Map() });
+    this.tracks = [0, 1].map(() => ({ last: null, velocity: V(0, 0, 0) }));
+    this.lastHead = null;
+    players.onEvent = m => this.receive(m);
+  }
+
+  get ko() { return !!this.ragdoll; }
+
+  // --- Ce que je reçois ---
+  receive(m) {
+    const other = this.players.others.get(m.from);
+    if (!other || m.to !== this.players.net.myId) return;
+    const close = V(...other.target.h).distanceTo(this.player.head()) < REACH;
+    if (m.t === 'hit' && close && !other.target.k) this.hurt(m.from, V(...m.d).clampLength(0, 6));
+    else if (m.t === 'grab' && close && this.ragdoll && !other.target.k && (!this.holder || this.holder.id === m.from)) {
+      this.holder = { id: m.from, hand: m.i, point: m.p };
+      this.ragdoll.grab(m.p);
+    } else if (m.t === 'drop' && this.holder?.id === m.from) this.freed(V(...m.v).clampLength(0, MAX_THROW));
+  }
+
+  hurt(from, push) {
+    const t = now();
+    if (this.ragdoll || t < this.safeUntil || t - (this.lastFrom.get(from) ?? -9) < COOLDOWN * 0.3) return;
+    const gorilla = this.gorilla();
+    if (!gorilla) return;
+    this.lastFrom.set(from, t);
+    if (t - this.lastHit > FORGET_TIME) this.hits = 0;
+    this.lastHit = t;
+    this.hits++;
+    if (this.hits < HITS_TO_KO) {
+      this.player.velocity.addScaledVector(push, 0.4).add(V(0, 0.8, 0));
+      this.onHurt?.(this.hits / HITS_TO_KO);
+      return;
+    }
+    this.release(0); this.release(1);
+    const [head, headQuat, hands] = this.livePose();
+    const { neck, bodyQuat } = gorilla.bodyFromHead(head, headQuat);
+    this.ragdoll = new Ragdoll(this.physics, gorilla.neckToEyes, { neck, bodyQuat, hands: hands.map(h => h.position),
+      velocity: this.player.velocity.clone(), push: push.clone().multiplyScalar(0.7).add(V(0, 1.5, 0)) });
+    this.wakeAt = t + KO_TIME;
+    this.hits = 0;
+    this.onKO?.();
+  }
+
+  freed(velocity) {
+    this.holder = null;
+    this.ragdoll?.throw(velocity);
+  }
+
+  wake() {
+    if (!this.ragdoll) return;
+    const head = this.ragdoll.standUp();
+    this.ragdoll = this.holder = null;
+    this.safeUntil = now() + SAFE_TIME;
+    this.player.teleport(head);
+  }
+
+  // --- Pendant mon K.O. : remplace player.step ---
+  stepKO(dt) {
+    if (now() > this.wakeAt) { this.wake(); return; }
+    if (this.holder) {
+      const other = this.players.others.get(this.holder.id);
+      if (!other || other.target.k) this.freed(V(0, 0, 0)); // parti, ou K.O. à son tour
+      else this.ragdoll.pinAt.copy(other.hands[this.holder.hand].position);
+    }
+    this.ragdoll.step(dt);
+    this.player.teleport(this.ragdoll.pose().eyes); // ma vue suit le corps ; la tête reste libre de regarder autour
+  }
+
+  // l'état envoyé avec ma pose : [qui me tient, par quelle main, par quel endroit], ou rien si je suis debout
+  state() { return this.ragdoll ? [this.holder?.id ?? '', this.holder?.hand ?? 0, this.holder?.point ?? 0] : undefined; }
+
+  // --- Ce que je fais ---
+  update(dt) {
+    const t = now(), head = this.player.head(), headMove = this.lastHead ? head.clone().sub(this.lastHead) : V(0, 0, 0);
+    this.lastHead = head;
+    this.player.hands.forEach((hand, i) => {
+      const track = this.tracks[i], at = hand.last.clone(), from = track.last ?? at;
+      track.last = at;
+      const move = at.clone().sub(from);
+      if (this.ragdoll || move.length() > 1.2 || headMove.length() > 1.2) { track.velocity.set(0, 0, 0); return; } // K.O. ou retour au départ
+      track.velocity.lerp(move.clone().divideScalar(dt), 1 - Math.exp(-30 * dt));
+      if (this.holding?.hand !== i) this.punch(i, from, at, move.sub(headMove).divideScalar(dt), t);
+    });
+    if (this.holding) {
+      const k = this.players.others.get(this.holding.id)?.target.k;
+      if (!k || (k[0] !== this.players.net.myId && t - this.holding.since > 1)) this.holding = null; // réveillé, parti, ou pris par un autre
+    }
+  }
+
+  punch(i, from, at, velocity, t) {
+    const speed = velocity.length();
+    if (speed < PUNCH_SPEED) return;
+    for (const [id, other] of this.players.others) {
+      if (!other.gorilla || other.target.k || t - (this.lastPunch.get(id) ?? -9) < COOLDOWN) continue;
+      const { neck, bodyQuat } = other.gorilla.bodyFromHead(other.head, other.quat);
+      const body = new THREE.Line3(other.head, neck.addScaledVector(V(0, 1, 0).applyQuaternion(bodyQuat), -BODY_LENGTH + 0.1));
+      const near = V(0, 0, 0), p = V(0, 0, 0);
+      for (let s = 0; s <= 4; s++) { // tout le trajet de la main pendant cette image
+        p.lerpVectors(from, at, s / 4);
+        body.closestPointToPoint(p, true, near);
+        if (p.distanceTo(near) > HIT_RADIUS) continue;
+        if (near.sub(from).normalize().dot(velocity) < PUNCH_SPEED * 0.4) break; // la main s'éloigne ou frôle
+        this.lastPunch.set(id, t);
+        this.players.net.send({ t: 'hit', to: id, d: velocity.clone().clampLength(0, 6).toArray() });
+        this.onPunch?.(i);
+        break;
+      }
+    }
+  }
+
+  // ramasse le K.O. le plus proche de « from » (la main en VR, les yeux au clavier)
+  grab(hand, from, range) {
+    if (this.ragdoll || this.holding) return false;
+    let best = null;
+    this.players.others.forEach((other, id) => {
+      const { k } = other.target;
+      if (!k || !other.gorilla || k[0]) return;
+      grabPoints(other.head, other.quat, other.body, other.hands, other.gorilla.neckToEyes).forEach((point, p) => {
+        const distance = point.distanceTo(from);
+        if (distance < range && (!best || distance < best.distance)) best = { id, p, distance };
+      });
+    });
+    if (!best) return false;
+    this.holding = { id: best.id, hand, since: now() };
+    this.players.net.send({ t: 'grab', to: best.id, i: hand, p: best.p });
+    this.onGrab?.(hand);
+    return true;
+  }
+
+  // lâche, ou lance avec la vitesse de la main
+  release(hand, velocity = this.tracks[hand].velocity.clone().multiplyScalar(1.3)) {
+    if (this.holding?.hand !== hand) return;
+    this.players.net.send({ t: 'drop', to: this.holding.id, v: velocity.clampLength(0, MAX_THROW).toArray() });
+    this.lastPunch.set(this.holding.id, now());
+    this.holding = null;
+  }
+}

@@ -9,6 +9,7 @@ const BODY_LEAN = 0.5;      // part de l'inclinaison de la tête reprise par le 
 const EYES_UP = 1.94;       // hauteur des yeux au-dessus de l'origine du modèle (unités du modèle)
 const EYES_FORWARD = 0.24;  // distance des yeux devant l'axe du corps (unités du modèle)
 const ELBOW_FOLLOW = 0.8;   // combien le coude suit la rotation de la main
+const FINGER_SPREAD = 0.45; // écart des doigts pliés (0 = les bouts se touchent, 1 = doigts très écartés)
 const FOREARM_TWIST = 0.5;  // part de la rotation du poignet reprise par l'avant-bras
 
 const X = new THREE.Vector3(1, 0, 0), Y = new THREE.Vector3(0, 1, 0), DOWN = new THREE.Vector3(0, -1, 0);
@@ -93,32 +94,40 @@ export class Gorilla {
     };
   }
 
-  // 3 doigts de 3 os ; l'axe de pliage est sur le côté du doigt
+  // 3 doigts de 3 os. L'axe de pliage est entre le côté du doigt (les bouts se rejoindraient au centre)
+  // et celui du doigt du milieu (les doigts s'écarteraient trop) : voir FINGER_SPREAD.
   prepareFingers(k) {
     const list = [];
+    let middle = null;
     ['Mid', 'Out', 'In'].forEach((name, input) => {
       const chain = [1, 2, 3].map(j => this.bones[`Doigt${name}${j}${k}`]);
       if (!chain.every(Boolean)) return;
-      const along = worldPos(chain[1]).sub(worldPos(chain[0])).normalize();
-      const side = new THREE.Vector3().crossVectors(along, DOWN).normalize();
+      const side = new THREE.Vector3().crossVectors(worldPos(chain[1]).sub(worldPos(chain[0])), DOWN).normalize();
+      middle ??= side.clone();
+      side.lerp(middle, FINGER_SPREAD).normalize();
       chain.forEach(bone => list.push({ bone, input, axis: side.clone().applyQuaternion(worldQuat(bone).invert()).normalize() }));
     });
     return list;
   }
 
-  // headPos, headQuat : la tête en monde.
-  // hands : [gauche, droite], chacune { position, quaternion (manette), curl: [gâchette, grip, pouce] de 0 à 1 }, en monde.
-  pose(headPos, headQuat, hands) {
-    const { root } = this;
-    this.rest.forEach(({ bone, q }) => bone.quaternion.copy(q));
-
-    // Le corps pend sous le cou. Il tourne à fond avec la tête, et se penche d'une partie seulement.
-    // La rotation à plat est extraite du quaternion : elle reste stable même en regardant tout en haut ou tout en bas.
+  // Le corps pend sous le cou. Il tourne à fond avec la tête, et se penche d'une partie seulement.
+  // La rotation à plat est extraite du quaternion : elle reste stable même en regardant tout en haut ou tout en bas.
+  bodyFromHead(headPos, headQuat, bodyQuat = null) {
+    const neck = this.neckToEyes.clone().applyQuaternion(headQuat).negate().add(headPos);
+    if (bodyQuat) return { neck, bodyQuat };
     const yaw = new THREE.Quaternion(0, headQuat.y, 0, headQuat.w);
     if (yaw.lengthSq() < 1e-6) yaw.copy(this.lastYaw ?? yaw.identity()); else yaw.normalize();
     this.lastYaw = yaw.clone();
-    const bodyQ = yaw.clone().slerp(headQuat, BODY_LEAN);
-    const neck = this.neckToEyes.clone().applyQuaternion(headQuat).negate().add(headPos);
+    return { neck, bodyQuat: yaw.clone().slerp(headQuat, BODY_LEAN) };
+  }
+
+  // headPos, headQuat : la tête en monde.
+  // hands : [gauche, droite], chacune { position, quaternion (manette), curl: [gâchette, grip, pouce] de 0 à 1 }, en monde.
+  // bodyQuat : la rotation du corps, seulement pour un joueur K.O. (sinon elle est déduite de la tête)
+  pose(headPos, headQuat, hands, bodyQuat = null) {
+    const { root } = this;
+    this.rest.forEach(({ bone, q }) => bone.quaternion.copy(q));
+    const { neck, bodyQuat: bodyQ } = this.bodyFromHead(headPos, headQuat, bodyQuat);
     root.quaternion.copy(bodyQ).multiply(new THREE.Quaternion().setFromAxisAngle(Y, Math.PI)); // le modèle regarde vers +Z
     root.position.copy(this.neckToRoot).applyQuaternion(bodyQ).add(neck);
     root.updateMatrixWorld(true);
@@ -129,10 +138,10 @@ export class Gorilla {
     Tete.updateWorldMatrix(false, true);
 
     const fwd = new THREE.Vector3(0, 0, -1).applyQuaternion(bodyQ), right = X.clone().applyQuaternion(bodyQ);
-    hands.forEach((h, i) => this.poseArm(this.arms[i], h, fwd, right));
+    hands.forEach((h, i) => this.poseArm(this.arms[i], h, fwd, right, !!bodyQuat));
   }
 
-  poseArm(arm, { position, quaternion, curl }, fwd, right) {
+  poseArm(arm, { position, quaternion, curl }, fwd, right, limp) {
     arm.fingers.forEach(({ bone, input, axis }) => {
       const amount = THREE.MathUtils.clamp(curl?.[input] || 0, 0, 1);
       bone.quaternion.multiply(new THREE.Quaternion().setFromAxisAngle(axis, 0.1 + 0.95 * amount));
@@ -154,6 +163,11 @@ export class Gorilla {
     const cos = THREE.MathUtils.clamp((lu * lu + dist * dist - lf * lf) / (2 * lu * dist), -1, 1);
     const pole = DOWN.clone().addScaledVector(fwd, -0.4).addScaledVector(right, arm.outward * 0.6).normalize()
       .addScaledVector(DOWN.clone().applyQuaternion(quaternion), ELBOW_FOLLOW);
+    if (limp) { // K.O. : le coude part sur le côté, à plat, pour ne pas s'enfoncer dans le sol
+      pole.crossVectors(Y, dn);
+      if (pole.dot(right) * arm.outward < 0) pole.negate();
+      pole.addScaledVector(Y, 0.3 * pole.length());
+    }
     pole.addScaledVector(dn, -pole.dot(dn));
     if (pole.lengthSq() < 1e-6) pole.copy(right).addScaledVector(dn, -right.dot(dn));
     pole.normalize();

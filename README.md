@@ -10,10 +10,17 @@ Jeu WebXR dans une ville, pour tester la locomotion de [GorillaLocomotion](https
 | Tourner | stick droit | souris (clic pour la capturer) |
 | Retour au départ | A / X | R |
 | Plier les doigts | gâchette, grip, B / Y | |
+| Taper un joueur | donner un vrai coup avec la main | clic (souris capturée) |
+| Ramasser un joueur K.O. | grip près de son corps | E |
+| Le lancer | bouger la main et relâcher le grip | E |
 
 ## Jouer à plusieurs
 
 Sur la place, à droite du départ, il y a un PC. Tape un code (6 lettres ou chiffres au maximum) puis ENTRÉE : tous ceux qui tapent le même code se retrouvent dans le même serveur (8 joueurs au maximum). DELETE efface, QUIT quitte la salle. En VR on tape avec le bout du doigt ; sur ordinateur on vise la touche et on clique.
+
+## Bagarre
+
+Au bout de 5 coups, un joueur tombe K.O. pendant 8 secondes : son corps devient tout mou, il ne contrôle plus ses mains et les autres peuvent le ramasser et le lancer. Sans nouveau coup pendant 10 secondes, le compteur revient à zéro. Réglages en haut de `bagarre.js` (`HITS_TO_KO`, `KO_TIME`…).
 
 ## Fichiers
 
@@ -23,6 +30,7 @@ Sur la place, à droite du départ, il y a un PC. Tape un code (6 lettres ou chi
 - `gorille.js` + `gorille.glb` : le singe, qui suit la tête et les mains
 - `pc.js` + `clavier.glb` : le PC de la place et son clavier
 - `joueurs.js` + `net.js` : le multijoueur avec [PeerJS](https://peerjs.com)
+- `bagarre.js` : coups, K.O., ramassage ; `ragdoll.js` : le corps tout mou
 - `main.js` : VR, clavier, boucle
 
 En local : `py -m http.server 8123`, puis http://localhost:8123. Sur un casque, la VR exige une adresse en https.

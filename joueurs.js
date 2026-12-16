@@ -1,6 +1,7 @@
 // Les autres joueurs : chacun envoie sa tête et ses mains 20 fois par seconde, on dessine un singe pour chacun.
 import * as THREE from 'three';
 import { createNet } from './net.js';
+import { grabPoints } from './ragdoll.js';
 
 const SEND_EVERY = 50, TIMEOUT = 6000, MAX_PLAYERS = 8, LIMIT = 400;
 const now = () => performance.now();
@@ -8,8 +9,16 @@ const numbers = (a, n, max) => Array.isArray(a) && a.length === n && a.every(x =
 const round = (o, k = 1000) => o.toArray().map(x => Math.round(x * k) / k);
 
 // une pose bien faite : { h: tête, q: rotation, m: [[position, rotation, doigts] x 2] }
-const validPose = m => numbers(m.h, 3, LIMIT) && numbers(m.q, 4, 1.01) && Array.isArray(m.m) && m.m.length === 2
+// et pour un joueur K.O. : { b: rotation du corps, k: [qui le tient, par quelle main, par quel endroit] }
+const index = (x, n) => Number.isInteger(x) && x >= 0 && x < n;
+const isId = x => typeof x === 'string' && x.length < 100;
+const validKO = m => m.k === undefined ? m.b === undefined
+  : numbers(m.b, 4, 1.01) && Array.isArray(m.k) && m.k.length === 3 && isId(m.k[0]) && index(m.k[1], 2) && index(m.k[2], 5);
+const validPose = m => validKO(m) && numbers(m.h, 3, LIMIT) && numbers(m.q, 4, 1.01) && Array.isArray(m.m) && m.m.length === 2
   && m.m.every(x => Array.isArray(x) && numbers(x[0], 3, LIMIT) && numbers(x[1], 4, 1.01) && numbers(x[2], 3, 1));
+
+// les messages de bagarre, pour un seul joueur (to) : coup, prise, lâcher
+const validEvent = m => isId(m.to) && (m.t === 'hit' ? numbers(m.d, 3, 10) : m.t === 'grab' ? index(m.i, 2) && index(m.p, 5) : m.t === 'drop' && numbers(m.v, 3, 20));
 
 export class Players {
   // makeGorilla() : un nouveau singe (ou null s'il n'est pas encore chargé) ; onStatus() : l'état a changé
@@ -24,7 +33,7 @@ export class Players {
         setTimeout(() => this.net.kick(id), 1000);
       },
       onPeerLeave: id => { this.drop(id); this.net.send({ t: 'bye', id }); },
-      allow: (m, id) => m.t === 'p' && validPose(m) && [...this.net.conns.keys()].indexOf(id) < MAX_PLAYERS - 1,
+      allow: (m, id) => (m.t === 'p' ? validPose(m) : validEvent(m)) && [...this.net.conns.keys()].indexOf(id) < MAX_PLAYERS - 1,
     });
     // onglet caché ou casque posé : le jeu ne tourne plus, mais on reste dans la salle
     setInterval(() => { if (now() - this.sent > 900) this.send(); }, 1000);
@@ -40,11 +49,12 @@ export class Players {
   receive(m) {
     if (m.t === 'full' && !this.net.isHost) { this.net.leave(); this.full = true; this.onStatus?.(); return; }
     if (m.t === 'bye' && !this.net.isHost) { this.drop(m.id); return; }
+    if (validEvent(m)) { this.onEvent?.(m); return; }
     if (m.t !== 'p' || typeof m.from !== 'string' || m.from === this.net.myId || !validPose(m)) return;
     let o = this.others.get(m.from);
     if (!o) {
       if (this.others.size >= MAX_PLAYERS) return;
-      o = { gorilla: null, fresh: true, head: new THREE.Vector3(), quat: new THREE.Quaternion(),
+      o = { gorilla: null, fresh: true, head: new THREE.Vector3(), quat: new THREE.Quaternion(), body: new THREE.Quaternion(),
         hands: [0, 1].map(() => ({ position: new THREE.Vector3(), quaternion: new THREE.Quaternion(), curl: [0, 0, 0] })) };
       this.others.set(m.from, o);
       this.onStatus?.();
@@ -66,9 +76,10 @@ export class Players {
     if (this.pose && this.online) this.net.send({ t: 'p', ...this.pose });
   }
 
-  // à chaque image : head, headQuat et hands comme pour Gorilla.pose
-  update(dt, head, headQuat, hands) {
+  // à chaque image : head, headQuat, hands et bodyQuat comme pour Gorilla.pose ; ko : l'état d'un joueur K.O. (Fight.state)
+  update(dt, head, headQuat, hands, bodyQuat, ko) {
     this.pose = { h: round(head), q: round(headQuat), m: hands.map(h => [round(h.position), round(h.quaternion), h.curl.map(c => Math.round(c * 100) / 100)]) };
+    if (ko) Object.assign(this.pose, { b: round(bodyQuat), k: ko });
     if (now() - this.sent >= SEND_EVERY) this.send();
     const k = 1 - Math.exp(-18 * dt);
     this.others.forEach((o, id) => {
@@ -78,7 +89,7 @@ export class Players {
         if (!o.gorilla) return;
         this.scene.add(o.gorilla.root);
       }
-      const { h, q, m } = o.target, target = new THREE.Vector3(...h), a = o.fresh || o.head.distanceTo(target) > 5 ? 1 : k; // arrivée ou retour au départ : tout de suite
+      const { h, q, m, b, k: held } = o.target, target = new THREE.Vector3(...h), a = o.fresh || o.head.distanceTo(target) > 5 ? 1 : k; // arrivée ou retour au départ : tout de suite
       o.fresh = false;
       o.head.lerp(target, a);
       o.quat.slerp(new THREE.Quaternion(...q).normalize(), a);
@@ -87,7 +98,19 @@ export class Players {
         o.hands[i].quaternion.slerp(new THREE.Quaternion(...r).normalize(), a);
         o.hands[i].curl = o.hands[i].curl.map((x, j) => x + (c[j] - x) * a);
       });
-      o.gorilla.pose(o.head, o.quat, o.hands);
+      if (b) o.body.slerp(new THREE.Quaternion(...b).normalize(), o.down ? a : 1);
+      o.down = !!b;
+      o.shift = held?.[0] ? held : null;
+    });
+    // en dernier : un corps porté est collé à la main du porteur, sans le retard du réseau
+    this.others.forEach(o => {
+      if (!o.gorilla) return;
+      if (o.shift) {
+        const [by, hand, point] = o.shift, holder = by === this.net.myId ? hands : this.others.get(by)?.hands;
+        const move = holder?.[hand].position.clone().sub(grabPoints(o.head, o.quat, o.body, o.hands, o.gorilla.neckToEyes)[point]);
+        if (move && move.length() < 5) [o.head, o.hands[0].position, o.hands[1].position].forEach(p => p.add(move));
+      }
+      o.gorilla.pose(o.head, o.quat, o.hands, o.down ? o.body : null);
     });
   }
 }
