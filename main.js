@@ -1,10 +1,11 @@
 import * as THREE from 'three';
 import { GorillaPlayer } from './locomotion.js';
-import { buildWorld, SPAWN } from './world.js?v=6';
+import { buildWorld, SPAWN } from './world.js?v=7';
 import { Gorilla } from './gorille.js?v=6';
-import { Players } from './joueurs.js?v=4';
-import { Fight } from './bagarre.js?v=3';
-import { Display } from './affichage.js?v=2';
+import { Players } from './joueurs.js?v=5';
+import { Fight } from './bagarre.js?v=4';
+import { Display } from './affichage.js?v=3';
+import { Destruction } from './destruction.js?v=1';
 import { Computer } from './pc.js';
 
 const V = (x, y, z) => new THREE.Vector3(x, y, z);
@@ -74,7 +75,7 @@ function livePose() {
 // --- Multijoueur : le PC de la place, et les autres joueurs -----------------
 const players = new Players(scene, { makeGorilla: () => gorilla?.another() ?? null, onStatus: showStatus });
 const computer = new Computer(scene, physics, {
-  onEnter: code => { fight.reset(); players.join(code); },
+  onEnter: code => { fight.reset(); destruction.setHoles([]); players.join(code); },
   onQuit: () => players.leave(),
   onKey: hand => { clickSound(); sources[hand]?.gamepad?.hapticActuators?.[0]?.pulse?.(0.6, 30); },
 });
@@ -110,6 +111,7 @@ const fight = new Fight({
   onHurt: force => { sound(150, 45, 0.16, 0.4, 'triangle'); buzz(0, 0.3 + force * 0.6, 90); buzz(1, 0.3 + force * 0.6, 90); },
   onKO: () => { sound(320, 35, 0.7, 0.4, 'sawtooth'); buzz(0, 1, 400); buzz(1, 1, 400); },
   onSlam: () => { slamSound(0.6); display.bang(fight.ragdoll.p[0]); buzz(0, 1, 250); buzz(1, 1, 250); },
+  onCrash: crash => { const boom = destruction.impact(crash); if (boom) players.net.send(boom); },
   onDeath: () => { sound(440, 55, 1.4, 0.35, 'sawtooth'); buzz(0, 1, 700); buzz(1, 1, 700); },
   respawn: () => respawn(),
   onGrab: i => { sound(300, 420, 0.07, 0.15, 'triangle'); buzz(i, 0.5, 40); },
@@ -119,6 +121,41 @@ const display = new Display(scene, camera, players, fight, (type, where) => {
   const volume = 0.6 / (1 + where.distanceTo(player.head()) / 4); // plus faible de loin
   if (type === 'slam') slamSound(volume); else sound(320, 35, 0.7, volume * 0.6, 'sawtooth');
 });
+// --- Destruction : un joueur écrasé contre un mur y laisse un trou, le même chez tout le monde ---
+const destruction = new Destruction(scene, physics, {
+  onCrash: (where, force) => {
+    const distance = where.distanceTo(player.head()), near = 1 / (1 + distance / 5);
+    crashSound(near * (0.5 + 0.5 * force), force);
+    if (distance < 3) { buzz(0, 0.4 + 0.5 * force, 120); buzz(1, 0.4 + 0.5 * force, 120); }
+  },
+  onCarve: () => { renderer.shadowMap.needsUpdate = true; },
+});
+ready.then(city => destruction.setCity(city)).catch(() => {});
+players.onBoom = boom => destruction.boom(boom);
+players.getHoles = () => destruction.holes;
+players.onHoles = holes => { if (JSON.stringify(holes) !== JSON.stringify(destruction.holes)) destruction.setHoles(holes); };
+let rubble = null;
+function crashSound(volume, force) { // un grondement, puis les gravats
+  sound(95, 24, 0.6, volume * 0.6, 'triangle');
+  try {
+    if (!rubble) {
+      rubble = audio.createBuffer(1, audio.sampleRate, audio.sampleRate);
+      const data = rubble.getChannelData(0);
+      for (let i = 0, hit = 0; i < data.length; i++) {
+        if (Math.random() < 0.0012) hit = Math.random(); // des petits chocs au hasard
+        hit *= 0.9985;
+        const t = i / data.length;
+        data[i] = (Math.random() * 2 - 1) * (Math.exp(-t * 14) + hit * 0.7 * (1 - t));
+      }
+    }
+    const t = audio.currentTime, noise = audio.createBufferSource(), filter = audio.createBiquadFilter(), gain = audio.createGain();
+    noise.buffer = rubble; noise.playbackRate.value = 1.15 - 0.45 * force;
+    filter.type = 'lowpass'; filter.frequency.value = 2600 - 1200 * force;
+    gain.gain.setValueAtTime(volume * 0.7, t);
+    noise.connect(filter).connect(gain).connect(audio.destination);
+    noise.start(t);
+  } catch { /* pas de son */ }
+}
 const aimDot = document.getElementById('aim');
 function updateComputer(dt) {
   const aiming = !vr && !fight.ko && document.pointerLockElement === renderer.domElement;
@@ -289,6 +326,7 @@ function loop(now, frame) {
   const [head, headQuat, hands, bodyQuat] = poseGorilla();
   players.update(dt, head, headQuat, hands, bodyQuat, fight.state(), fight.score());
   display.update(dt);
+  destruction.update(dt, player.head());
   updateComputer(dt);
   sky.position.copy(player.head());
   renderer.render(scene, camera);
@@ -315,4 +353,4 @@ async function checkVR() {
 checkVR();
 navigator.xr?.addEventListener?.('devicechange', checkVR);
 
-window.turbo = { player, physics, keys, look, readDesktop, simulate, respawn, scene, renderer, handPose, headRot, poseGorilla, players, fight, cars, display, loop, computer, camera, get gorilla() { return gorilla; } }; // pour le débogage
+window.turbo = { player, physics, keys, look, readDesktop, simulate, respawn, scene, renderer, handPose, headRot, poseGorilla, players, fight, cars, display, destruction, loop, computer, camera, get gorilla() { return gorilla; } }; // pour le débogage

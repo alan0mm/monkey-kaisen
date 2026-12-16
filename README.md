@@ -26,6 +26,10 @@ Chacun a 5 vies (les cœurs au-dessus de la main gauche) et en perd une à chaqu
 
 Sans nouveau coup pendant 30 secondes, le compteur revient à zéro. Réglages en haut de `bagarre.js` (`HITS_TO_KO`, `KO_TIME`…).
 
+## Destruction
+
+Un joueur qui percute un mur assez vite y laisse un vrai trou : lancé, porté et cogné contre le mur, ou tapé alors qu'il est juste devant. Plus le choc est fort, plus le trou est grand, et on peut passer au travers des murs fins. Les sols se fissurent mais ne se percent pas ; arbres, poteaux, voitures et PC restent entiers. Toute la salle voit les mêmes trous, même ceux qui arrivent après ; au-delà de 60, les plus vieux se réparent. Changer de salle remet la ville à neuf. Réglages en haut de `destruction.js` (taille, durée des débris) et de `ragdoll.js` (`CRASH_SPEED`).
+
 ## Fichiers
 
 - `locomotion.js` : portage de `Player.cs` et collisions. La vitesse se règle dans `SPEEDS.rapide` (`maxJumpSpeed`, `jumpMultiplier`).
@@ -37,6 +41,7 @@ Sans nouveau coup pendant 30 secondes, le compteur revient à zéro. Réglages e
 - `pc.js` + `clavier.glb` : le PC de la place et son clavier
 - `joueurs.js` + `net.js` : le multijoueur avec [PeerJS](https://peerjs.com)
 - `bagarre.js` : coups, K.O., ramassage ; `ragdoll.js` : le corps tout mou
+- `destruction.js` : trous dans les murs, débris, poussière, fissures
 - `main.js` : VR, clavier, boucle
 
 En local : `py -m http.server 8123`, puis http://localhost:8123. Sur un casque, la VR exige une adresse en https.

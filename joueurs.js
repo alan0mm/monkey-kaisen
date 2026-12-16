@@ -1,7 +1,8 @@
 // Les autres joueurs : chacun envoie sa tête et ses mains 20 fois par seconde, on dessine un singe pour chacun.
 import * as THREE from 'three';
 import { createNet } from './net.js';
-import { grabPoints } from './ragdoll.js?v=3';
+import { grabPoints } from './ragdoll.js?v=4';
+import { Destruction } from './destruction.js?v=1';
 
 const SEND_EVERY = 50, TIMEOUT = 6000, MAX_PLAYERS = 8, LIMIT = 400;
 const now = () => performance.now();
@@ -23,24 +24,35 @@ const validPose = m => validKO(m) && validExtra(m) && numbers(m.h, 3, LIMIT) && 
 // les messages de bagarre, pour un seul joueur (to) : coup, prise, lâcher
 const validEvent = m => isId(m.to) && (m.t === 'hit' ? numbers(m.d, 3, 10) : m.t === 'grab' ? index(m.i, 2) && index(m.p, 5) : m.t === 'drop' && numbers(m.v, 3, 20));
 
+// la destruction : un mur vient de casser (tout le monde), ou tous les trous de la salle (de l'hôte, à l'arrivée)
+const validBoom = m => m.t === 'boom' && Destruction.valid(m);
+const validHoles = m => m.t === 'holes' && Array.isArray(m.h) && m.h.length <= 100;
+const BOOM_EVERY = 300; // un joueur ne peut pas casser plus vite que ça (ms)
+
 export class Players {
   // makeGorilla() : un nouveau singe (ou null s'il n'est pas encore chargé) ; onStatus() : l'état a changé
   constructor(scene, { makeGorilla, onStatus }) {
-    Object.assign(this, { scene, makeGorilla, onStatus, others: new Map(), full: false, pose: null, sent: 0, late: 0 });
+    Object.assign(this, { scene, makeGorilla, onStatus, others: new Map(), booms: new Map(), full: false, pose: null, sent: 0, late: 0 });
     this.net = createNet({
       onMessage: m => this.receive(m),
       onStatus: s => { if (s !== 'connecté') this.clear(); this.onStatus?.(); },
       onPeerJoin: id => {
-        if (this.net.conns.size < MAX_PLAYERS) return;
+        if (this.net.conns.size < MAX_PLAYERS) { this.net.sendTo(id, { t: 'holes', h: this.getHoles?.() ?? [] }); return; }
         this.net.sendTo(id, { t: 'full' });
         setTimeout(() => this.net.kick(id), 1000);
       },
       onPeerLeave: id => { this.drop(id); this.net.send({ t: 'bye', id }); },
-      allow: (m, id) => (m.t === 'p' ? validPose(m) : validEvent(m)) && [...this.net.conns.keys()].indexOf(id) < MAX_PLAYERS - 1,
+      allow: (m, id) => (m.t === 'p' ? validPose(m) : m.t === 'boom' ? validBoom(m) && this.boomAllowed(id) : validEvent(m)) && [...this.net.conns.keys()].indexOf(id) < MAX_PLAYERS - 1,
     });
     // onglet caché ou casque posé : le jeu ne tourne plus, mais on reste dans la salle
     setInterval(() => { if (now() - this.sent > 900) this.send(); }, 1000);
     addEventListener('pagehide', () => this.net.leave());
+  }
+
+  boomAllowed(id) {
+    if (now() - (this.booms.get(id) ?? -1e9) < BOOM_EVERY) return false;
+    this.booms.set(id, now());
+    return true;
   }
 
   get online() { return this.net.online(); }
@@ -54,6 +66,8 @@ export class Players {
   receive(m) {
     if (m.t === 'full' && !this.net.isHost) { this.net.leave(); this.full = true; this.onStatus?.(); return; }
     if (m.t === 'bye' && !this.net.isHost) { this.drop(m.id); return; }
+    if (validBoom(m)) { if (m.from !== this.net.myId) this.onBoom?.(m); return; }
+    if (m.t === 'holes') { if (!this.net.isHost && validHoles(m)) this.onHoles?.(m.h.filter(Destruction.validHole)); return; }
     if (validEvent(m)) { this.onEvent?.(m); return; }
     if (m.t !== 'p' || typeof m.from !== 'string' || m.from === this.net.myId || !validPose(m)) return;
     if (m.c !== undefined && !this.net.isHost && m.from === this.net.host?.peer) {

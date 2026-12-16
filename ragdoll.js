@@ -6,6 +6,8 @@ const V = (x, y, z) => new THREE.Vector3(x, y, z);
 const Y = V(0, 1, 0), FINGERS = V(0, -1, -1).normalize(); // direction des doigts dans le repère de la manette
 const THROW_SPEED = 2;  // en dessous, on l'a posé, pas lancé (m/s)
 const SLAM_SPEED = 2.5; // vitesse minimale contre un mur, le sol, un plafond... pour que l'impact compte (m/s)
+const CRASH_SPEED = 3;  // vitesse minimale pour casser un mur, lancé, porté ou poussé par un coup (m/s)
+const CRASH_FLOOR = 6.5; // et pour fissurer le sol en tombant, sans être lancé (m/s)
 const STEP = 1 / 120, GRAVITY = 9.8, MAX_SPEED = 20, FRICTION = 0.12, ITERATIONS = 10;
 
 // Les boules, dans le repère du corps : origine au cou, regard vers -Z.
@@ -31,7 +33,7 @@ export function grabPoints(eyes, headQuat, bodyQuat, hands, neckToEyes) {
 export class Ragdoll {
   // neck, bodyQuat, hands : la pose au moment du K.O. ; velocity : la vitesse du joueur ; push : l'élan du dernier coup
   constructor(physics, neckToEyes, { neck, bodyQuat, hands, velocity, push }) {
-    Object.assign(this, { physics, neckToEyes, pin: -1, pinAt: V(0, 0, 0), time: 0, flying: false, slammed: false, near: [], center: V(Infinity, 0, 0) });
+    Object.assign(this, { physics, neckToEyes, pin: -1, pinAt: V(0, 0, 0), time: 0, flying: false, slammed: false, crash: null, near: [], center: V(Infinity, 0, 0) });
     this.p = REST.map(r => r.clone().applyQuaternion(bodyQuat).add(neck)).concat(hands.map(h => h.clone()));
     // le coup part surtout dans la tête : le corps bascule
     this.v = this.p.map((_, i) => velocity.clone().addScaledVector(push, i === HEAD ? 1.5 : i === PELVIS ? 0.3 : 0.9));
@@ -55,7 +57,8 @@ export class Ragdoll {
 
   substep(pinned) {
     const { p, v, pin } = this, before = p.map(x => x.clone());
-    if (p[NECK].distanceTo(this.center) > 1) {
+    if (p[NECK].distanceTo(this.center) > 1 || this.version !== this.physics.version) {
+      this.version = this.physics.version;
       this.center.copy(p[NECK]);
       this.near = this.physics.near(this.center, 2.5);
     }
@@ -79,6 +82,10 @@ export class Ragdoll {
           const gap = PhysicsWorld.distance(c, x.x, x.y, x.z, n) - RADIUS[i];
           if (gap >= 0) continue;
           x.addScaledVector(n, -gap);
+          const speed = i < HAND_L ? -v[i].dot(n) : 0; // le choc le plus fort : c'est là que le mur casse
+          if (speed > (n.y > 0.6 && !this.flying ? CRASH_FLOOR : CRASH_SPEED) && speed > (this.crash?.speed ?? 0)) {
+            this.crash = { point: x.clone().addScaledVector(n, -RADIUS[i]), normal: n.clone(), speed, collider: c };
+          }
           // lancé contre n'importe quoi : mur, sol, plafond, voiture (les mains ne comptent pas)
           if (this.flying && i < HAND_L && v[i].dot(n) < -SLAM_SPEED) {
             this.flying = false;

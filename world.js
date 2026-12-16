@@ -25,10 +25,12 @@ class CityPhysics extends PhysicsWorld {
   still = [];
   movers = []; // les voitures
   center = new THREE.Vector3(Infinity, 0, 0);
+  version = 0; // change quand un mur est cassé
 
   build() {
     this.all = this.colliders;
     this.all.forEach(c => this.measure(c));
+    this.intact = this.all.slice();
   }
 
   measure(c) {
@@ -41,9 +43,41 @@ class CityPhysics extends PhysicsWorld {
   // un bloc en plus, une fois la ville construite
   addSolid(shape) {
     this.colliders = this.all;
-    this.measure(this.add(shape));
+    const c = this.add(shape);
+    c.fixed = true; // incassable
+    this.measure(c);
     this.center.x = Infinity; // la liste proche est à refaire
   }
+
+  // destruction : enlève ces boîtes (Box3) des blocs cassables, en les recoupant en blocs plus petits
+  carve(cuts, breakable) {
+    for (const cut of cuts) {
+      const pieces = [];
+      this.all = this.all.filter(c => {
+        if (!c.box.intersectsBox(cut) || !breakable(c)) return true;
+        const { min, max } = c.box.clone();
+        const keep = (a, b) => {
+          const half = b.clone().sub(a).multiplyScalar(0.5);
+          if (Math.min(half.x, half.y, half.z) > 0.005) pieces.push({ type: 'box', pos: a.clone().add(half), half, piece: true });
+        };
+        for (const k of ['y', 'x', 'z']) { // ce qui dépasse de chaque côté, puis on réduit
+          if (cut.min[k] > min[k]) { keep(min, max.clone().setComponent('xyz'.indexOf(k), cut.min[k])); min[k] = cut.min[k]; }
+          if (cut.max[k] < max[k]) { keep(min.clone().setComponent('xyz'.indexOf(k), cut.max[k]), max); max[k] = cut.max[k]; }
+        }
+        return false;
+      });
+      this.colliders = this.all;
+      pieces.forEach(p => this.measure(this.add(p)));
+    }
+    this.changed();
+  }
+
+  // la ville comme neuve
+  restore() {
+    this.all = this.intact.concat(this.all.filter(c => c.fixed));
+    this.changed();
+  }
+  changed() { this.version++; this.center.x = Infinity; }
 
   near(point, range) { return this.all.filter(c => c.box.distanceToPoint(point) < range); }
   moversNear(point, range) { return this.movers.filter(c => c.box.distanceToPoint(point) < range); }
@@ -120,6 +154,7 @@ export function buildWorld(scene) {
       o.receiveShadow = o.name !== 'lumiere';
     });
     scene.add(city);
+    return city;
   });
   return { physics, sky, cars, ready };
 }

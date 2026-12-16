@@ -1,7 +1,7 @@
 // La bagarre : taper les autres joueurs, tomber K.O. au bout de quelques coups, ramasser et lancer les K.O.
 // Celui qui tape annonce le coup ; celui qui est tapé compte ses coups et calcule sa propre chute.
 import * as THREE from 'three';
-import { Ragdoll, grabPoints } from './ragdoll.js?v=3';
+import { Ragdoll, grabPoints } from './ragdoll.js?v=4';
 
 export const HITS_TO_KO = 5;  // nombre de coups avant de tomber
 export const LIVES = 5;       // nombre de K.O. avant de mourir
@@ -14,6 +14,7 @@ const FORGET_TIME = 30;       // sans nouveau coup, le compteur revient à zéro
 const PUNCH_SPEED = 1.8;      // vitesse minimale de la main, par rapport à son propre corps (m/s)
 const HIT_RADIUS = 0.25, COOLDOWN = 0.35, BODY_LENGTH = 0.4;
 const REACH = 4;              // au-delà, un coup ou une prise reçus ne comptent pas (m, avec de la marge pour le réseau)
+const WALL_REACH = 0.9, WALL_PUNCH = 2.5, CRASH_EVERY = 0.5; // un coup casse le mur juste derrière (m), s'il est assez fort (m/s) ; délai entre deux trous (s)
 const MAX_THROW = 12, THROW_BOOST = 2; // un lancer en VR va deux fois plus vite que la main
 
 const V = (x, y, z) => new THREE.Vector3(x, y, z);
@@ -21,8 +22,8 @@ const now = () => performance.now() / 1000;
 
 export class Fight {
   // gorilla() : mon singe ; onPunch(main), onHurt(force), onKO(), onGrab(main) : sons et vibrations
-  constructor({ player, players, physics, gorilla, onPunch, onHurt, onKO, onGrab, onSlam, onDeath, respawn }) {
-    Object.assign(this, { player, players, physics, gorilla, onPunch, onHurt, onKO, onGrab, onSlam, onDeath, respawn,
+  constructor({ player, players, physics, gorilla, onPunch, onHurt, onKO, onGrab, onSlam, onDeath, onCrash, respawn }) {
+    Object.assign(this, { player, players, physics, gorilla, onPunch, onHurt, onKO, onGrab, onSlam, onDeath, onCrash, respawn, lastCrash: -9,
       lives: LIVES, dead: false, hits: 0, lastHit: 0, ragdoll: null, wakeAt: 0, safeUntil: 0, holder: null, holding: null, lastFrom: new Map(), lastPunch: new Map(), seen: new Map() });
     this.tracks = [0, 1].map(() => ({ last: null, velocity: V(0, 0, 0), recent: [] }));
     this.lastHead = null;
@@ -60,6 +61,13 @@ export class Fight {
     } else if (m.t === 'drop' && this.holder?.id === m.from) this.freed(V(...m.v).clampLength(0, MAX_THROW));
   }
 
+  // je viens de heurter un mur : il casse. crash = { point, normal, speed, collider }
+  crash(crash) {
+    if (now() - this.lastCrash < CRASH_EVERY) return;
+    this.lastCrash = now();
+    this.onCrash?.(crash);
+  }
+
   hurt(from, push) {
     const t = now();
     if (this.ragdoll || t < this.safeUntil || t - (this.lastFrom.get(from) ?? -9) < COOLDOWN * 0.3) return;
@@ -72,6 +80,9 @@ export class Fight {
     if (this.hits < HITS_TO_KO) {
       this.player.velocity.addScaledVector(push, 0.4).add(V(0, 0.8, 0));
       this.onHurt?.(this.hits / HITS_TO_KO);
+      // dos au mur : c'est le mur qui prend
+      const wall = push.length() > WALL_PUNCH ? this.physics.rayCast(this.player.head(), push, WALL_REACH) : null;
+      if (wall && wall.normal.y < 0.6) this.crash({ ...wall, speed: push.length() });
       return;
     }
     this.release(0); this.release(1);
@@ -109,6 +120,7 @@ export class Fight {
       else this.ragdoll.pinAt.copy(other.hands[this.holder.hand].position);
     }
     this.ragdoll.step(dt);
+    if (this.ragdoll.crash) { this.crash(this.ragdoll.crash); this.ragdoll.crash = null; }
     if (this.ragdoll.slammed) {
       this.ragdoll.slammed = false;
       if (!this.dead) {
