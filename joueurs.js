@@ -1,7 +1,7 @@
 // Les autres joueurs : chacun envoie sa tête et ses mains 20 fois par seconde, on dessine un singe pour chacun.
 import * as THREE from 'three';
 import { createNet } from './net.js';
-import { grabPoints } from './ragdoll.js?v=2';
+import { grabPoints } from './ragdoll.js?v=3';
 
 const SEND_EVERY = 50, TIMEOUT = 6000, MAX_PLAYERS = 8, LIMIT = 400;
 const now = () => performance.now();

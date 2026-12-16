@@ -2,9 +2,9 @@ import * as THREE from 'three';
 import { GorillaPlayer } from './locomotion.js';
 import { buildWorld, SPAWN } from './world.js?v=6';
 import { Gorilla } from './gorille.js?v=6';
-import { Players } from './joueurs.js?v=3';
-import { Fight } from './bagarre.js?v=2';
-import { Display } from './affichage.js';
+import { Players } from './joueurs.js?v=4';
+import { Fight } from './bagarre.js?v=3';
+import { Display } from './affichage.js?v=2';
 import { Computer } from './pc.js';
 
 const V = (x, y, z) => new THREE.Vector3(x, y, z);
@@ -103,18 +103,22 @@ function sound(from, to, length, volume, type) {
 }
 // --- Bagarre : taper, tomber K.O., ramasser ----------------------------------
 const buzz = (i, strength, ms) => sources[i]?.gamepad?.hapticActuators?.[0]?.pulse?.(strength, ms);
+const slamSound = volume => sound(120, 28, 0.45, volume, 'square');
 const fight = new Fight({
   player, players, physics, gorilla: () => gorilla,
   onPunch: i => { sound(220, 60, 0.12, 0.35, 'triangle'); buzz(i, 0.9, 60); },
   onHurt: force => { sound(150, 45, 0.16, 0.4, 'triangle'); buzz(0, 0.3 + force * 0.6, 90); buzz(1, 0.3 + force * 0.6, 90); },
   onKO: () => { sound(320, 35, 0.7, 0.4, 'sawtooth'); buzz(0, 1, 400); buzz(1, 1, 400); },
-  onSlam: () => { sound(120, 28, 0.45, 0.6, 'square'); buzz(0, 1, 250); buzz(1, 1, 250); },
+  onSlam: () => { slamSound(0.6); display.bang(fight.ragdoll.p[0]); buzz(0, 1, 250); buzz(1, 1, 250); },
   onDeath: () => { sound(440, 55, 1.4, 0.35, 'sawtooth'); buzz(0, 1, 700); buzz(1, 1, 700); },
   respawn: () => respawn(),
   onGrab: i => { sound(300, 420, 0.07, 0.15, 'triangle'); buzz(i, 0.5, 40); },
 });
 fight.livePose = livePose;
-const display = new Display(scene, camera, players, fight);
+const display = new Display(scene, camera, players, fight, (type, where) => {
+  const volume = 0.6 / (1 + where.distanceTo(player.head()) / 4); // plus faible de loin
+  if (type === 'slam') slamSound(volume); else sound(320, 35, 0.7, volume * 0.6, 'sawtooth');
+});
 const aimDot = document.getElementById('aim');
 function updateComputer(dt) {
   const aiming = !vr && !fight.ko && document.pointerLockElement === renderer.domElement;
@@ -284,7 +288,7 @@ function loop(now, frame) {
   handMeshes.forEach((mesh, i) => mesh.position.copy(player.hands[i].last));
   const [head, headQuat, hands, bodyQuat] = poseGorilla();
   players.update(dt, head, headQuat, hands, bodyQuat, fight.state(), fight.score());
-  display.update();
+  display.update(dt);
   updateComputer(dt);
   sky.position.copy(player.head());
   renderer.render(scene, camera);

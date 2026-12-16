@@ -1,19 +1,20 @@
 // La bagarre : taper les autres joueurs, tomber K.O. au bout de quelques coups, ramasser et lancer les K.O.
 // Celui qui tape annonce le coup ; celui qui est tapé compte ses coups et calcule sa propre chute.
 import * as THREE from 'three';
-import { Ragdoll, grabPoints } from './ragdoll.js?v=2';
+import { Ragdoll, grabPoints } from './ragdoll.js?v=3';
 
 export const HITS_TO_KO = 5;  // nombre de coups avant de tomber
 export const LIVES = 5;       // nombre de K.O. avant de mourir
 const KO_TIME = 8;            // durée du K.O. (s)
-const SLAM_TIME = 1;          // lancé contre un bâtiment : on se relève après ce temps, mais on perd une vie de plus (s)
+const SLAM_TIME = 1;          // lancé contre un mur, le sol, un plafond : on se relève après ce temps, mais on perd une vie de plus (s)
 const DEATH_TIME = 3;         // avant de revenir au départ avec toutes ses vies (s)
 const SAFE_TIME = 2;          // après le réveil, on ne peut pas être tapé (s)
-const FORGET_TIME = 10;       // sans nouveau coup, le compteur revient à zéro (s)
+const BAR_TIME = 30;          // la barre de K.O. reste visible ce temps après mon dernier coup (s)
+const FORGET_TIME = 30;       // sans nouveau coup, le compteur revient à zéro (s)
 const PUNCH_SPEED = 1.8;      // vitesse minimale de la main, par rapport à son propre corps (m/s)
 const HIT_RADIUS = 0.25, COOLDOWN = 0.35, BODY_LENGTH = 0.4;
 const REACH = 4;              // au-delà, un coup ou une prise reçus ne comptent pas (m, avec de la marge pour le réseau)
-const MAX_THROW = 12;
+const MAX_THROW = 12, THROW_BOOST = 2; // un lancer en VR va deux fois plus vite que la main
 
 const V = (x, y, z) => new THREE.Vector3(x, y, z);
 const now = () => performance.now() / 1000;
@@ -23,17 +24,17 @@ export class Fight {
   constructor({ player, players, physics, gorilla, onPunch, onHurt, onKO, onGrab, onSlam, onDeath, respawn }) {
     Object.assign(this, { player, players, physics, gorilla, onPunch, onHurt, onKO, onGrab, onSlam, onDeath, respawn,
       lives: LIVES, dead: false, hits: 0, lastHit: 0, ragdoll: null, wakeAt: 0, safeUntil: 0, holder: null, holding: null, lastFrom: new Map(), lastPunch: new Map(), seen: new Map() });
-    this.tracks = [0, 1].map(() => ({ last: null, velocity: V(0, 0, 0) }));
+    this.tracks = [0, 1].map(() => ({ last: null, velocity: V(0, 0, 0), recent: [] }));
     this.lastHead = null;
     players.onEvent = m => this.receive(m);
   }
 
   get ko() { return !!this.ragdoll; }
 
-  // la barre de K.O. d'un joueur : seulement pour celui qui l'a tapé, jusqu'à ce que les coups soient oubliés
+  // la barre de K.O. d'un joueur : seulement pour celui qui l'a tapé, encore un moment après son dernier coup
   canSeeBar(id) {
     const other = this.players.others.get(id), since = now() - (this.seen.get(id) ?? -99);
-    return !!other && this.seen.has(id) && (since < 1 || !!other.target.k || (since < FORGET_TIME * 3 && other.target.s?.[0] > 0));
+    return !!other && this.seen.has(id) && (since < BAR_TIME || !!other.target.k);
   }
 
   // nouvelle salle : on repart à neuf
@@ -134,9 +135,11 @@ export class Fight {
       const track = this.tracks[i], at = hand.last.clone(), from = track.last ?? at;
       track.last = at;
       const move = at.clone().sub(from);
-      if (this.ragdoll || move.length() > 1.2 || headMove.length() > 1.2) { track.velocity.set(0, 0, 0); return; } // K.O. ou retour au départ
-      track.velocity.lerp(move.clone().divideScalar(dt), 1 - Math.exp(-30 * dt));
-      if (this.holding?.hand !== i) this.punch(i, from, at, move.sub(headMove).divideScalar(dt), t);
+      if (this.ragdoll || move.length() > 1.2 || headMove.length() > 1.2) { track.velocity.set(0, 0, 0); track.recent = []; return; } // K.O. ou retour au départ
+      const swing = move.sub(headMove).divideScalar(dt); // la main par rapport à mon corps
+      track.velocity.lerp(swing, 1 - Math.exp(-30 * dt));
+      track.recent = track.recent.filter(r => t - r.t < 0.15).concat({ t, swing: track.velocity.clone(), body: headMove.clone().divideScalar(dt) });
+      if (this.holding?.hand !== i) this.punch(i, from, at, swing, t);
     });
     if (this.holding) {
       const k = this.players.others.get(this.holding.id)?.target.k;
@@ -185,8 +188,16 @@ export class Fight {
     return true;
   }
 
+  // le geste le plus rapide juste avant de lâcher : on ouvre souvent la main un peu trop tard.
+  // Un geste lent pose le joueur par terre au lieu de le lancer.
+  throwSpeed(hand) {
+    const best = this.tracks[hand].recent.reduce((a, b) => (a && a.swing.length() >= b.swing.length() ? a : b), null);
+    if (!best || best.swing.length() < 1) return V(0, 0, 0);
+    return best.swing.clone().multiplyScalar(THROW_BOOST).add(best.body);
+  }
+
   // lâche, ou lance avec la vitesse de la main
-  release(hand, velocity = this.tracks[hand].velocity.clone().multiplyScalar(1.3)) {
+  release(hand, velocity = this.throwSpeed(hand)) {
     if (this.holding?.hand !== hand) return;
     this.players.net.send({ t: 'drop', to: this.holding.id, v: velocity.clampLength(0, MAX_THROW).toArray() });
     this.lastPunch.set(this.holding.id, now());

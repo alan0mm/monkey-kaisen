@@ -4,7 +4,8 @@ import { PhysicsWorld } from './locomotion.js';
 
 const V = (x, y, z) => new THREE.Vector3(x, y, z);
 const Y = V(0, 1, 0), FINGERS = V(0, -1, -1).normalize(); // direction des doigts dans le repère de la manette
-const SLAM_SPEED = 3.5; // vitesse minimale contre un mur pour que l'impact compte (m/s)
+const THROW_SPEED = 2;  // en dessous, on l'a posé, pas lancé (m/s)
+const SLAM_SPEED = 2.5; // vitesse minimale contre un mur, le sol, un plafond... pour que l'impact compte (m/s)
 const STEP = 1 / 120, GRAVITY = 9.8, MAX_SPEED = 20, FRICTION = 0.12, ITERATIONS = 10;
 
 // Les boules, dans le repère du corps : origine au cou, regard vers -Z.
@@ -37,7 +38,7 @@ export class Ragdoll {
   }
 
   grab(point) { this.flying = false; this.pin = GRAB[point]; this.pinAt.copy(this.p[this.pin]); }
-  throw(velocity) { this.pin = -1; this.flying = velocity.length() > SLAM_SPEED; this.v.forEach(v => v.copy(velocity)); }
+  throw(velocity) { this.pin = -1; this.flying = velocity.length() > THROW_SPEED; this.v.forEach(v => v.copy(velocity)); }
 
   step(dt) {
     if (this.pin >= 0 && this.pinAt.distanceTo(this.p[this.pin]) > 2) { // le porteur a fait un grand saut : on le suit d'un coup
@@ -78,8 +79,8 @@ export class Ragdoll {
           const gap = PhysicsWorld.distance(c, x.x, x.y, x.z, n) - RADIUS[i];
           if (gap >= 0) continue;
           x.addScaledVector(n, -gap);
-          // lancé contre un mur (pas le sol, ni un trottoir, ni une voiture)
-          if (this.flying && i < HAND_L && !c.moving && Math.abs(n.y) < 0.5 && c.box.max.y - c.box.min.y > 0.7 && v[i].dot(n) < -SLAM_SPEED) {
+          // lancé contre n'importe quoi : mur, sol, plafond, voiture (les mains ne comptent pas)
+          if (this.flying && i < HAND_L && v[i].dot(n) < -SLAM_SPEED) {
             this.flying = false;
             this.slammed = true;
           }

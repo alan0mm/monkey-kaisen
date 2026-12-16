@@ -20,11 +20,11 @@ Sur la place, à droite du départ, il y a un PC. Tape un code (6 lettres ou chi
 
 ## Bagarre
 
-Au bout de 5 coups, un joueur tombe K.O. pendant 8 secondes : son corps devient tout mou, il ne contrôle plus ses mains et les autres peuvent le ramasser et le lancer. Seul celui qui tape voit la barre de K.O. au-dessus de la tête de sa victime.
+Au bout de 5 coups, un joueur tombe K.O. pendant 8 secondes : son corps devient tout mou, il ne contrôle plus ses mains et les autres peuvent le ramasser et le lancer. Tout le monde voit les vies au-dessus de chaque joueur ; seul celui qui tape voit aussi la barre de K.O. de sa victime.
 
-Chacun a 5 vies (les cœurs au-dessus de la main gauche) et en perd une à chaque K.O. Être lancé contre un bâtiment en coûte une de plus, mais on se relève au bout d'une seconde. À zéro, on meurt et on revient au départ avec 5 vies.
+Chacun a 5 vies (les cœurs au-dessus de la main gauche) et en perd une à chaque K.O. Être lancé contre un mur, le sol, un plafond ou une voiture en coûte une de plus, mais on se relève au bout d'une seconde. À zéro, on meurt et on revient au départ avec 5 vies.
 
-Sans nouveau coup pendant 10 secondes, le compteur revient à zéro. Réglages en haut de `bagarre.js` (`HITS_TO_KO`, `KO_TIME`…).
+Sans nouveau coup pendant 30 secondes, le compteur revient à zéro. Réglages en haut de `bagarre.js` (`HITS_TO_KO`, `KO_TIME`…).
 
 ## Fichiers
 

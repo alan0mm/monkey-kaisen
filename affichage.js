@@ -1,6 +1,7 @@
-// Ce qui s'affiche dans le monde : la barre de K.O. au-dessus des joueurs que j'ai tapés, mes vies, le message de mort.
+// Ce qui s'affiche dans le monde : les vies de chaque joueur (tout le monde les voit), la barre de K.O. (seulement
+// pour les joueurs que j'ai tapés), mes vies, les impacts, le message de mort.
 import * as THREE from 'three';
-import { HITS_TO_KO, LIVES } from './bagarre.js?v=2';
+import { HITS_TO_KO, LIVES } from './bagarre.js?v=3';
 
 // une petite image toujours tournée vers la caméra, redessinée seulement si « key » change
 class Panel {
@@ -33,9 +34,12 @@ function hearts(g, lives, x, y, size) {
   }
 }
 
+const BANG_TIME = 0.7; // durée de l'effet d'impact (s)
+
 export class Display {
-  constructor(scene, camera, players, fight) {
-    Object.assign(this, { scene, players, fight, bars: new Map() });
+  // onEvent('slam' ou 'ko', endroit) : un autre joueur vient de s'écraser ou de tomber K.O.
+  constructor(scene, camera, players, fight, onEvent) {
+    Object.assign(this, { scene, players, fight, onEvent, bars: new Map(), bangs: [] });
     this.lives = new Panel(scene, 0.2, 0.045, 256);
     this.death = new Panel(camera, 1.1, 0.4, 512, true);
     this.death.sprite.position.set(0, 0.05, -1.5);
@@ -47,25 +51,54 @@ export class Display {
     });
   }
 
-  update() {
+  // une étoile « BAM ! » qui grossit puis disparaît
+  bang(position) {
+    const panel = new Panel(this.scene, 1, 1, 256);
+    panel.sprite.position.copy(position);
+    panel.draw('bam', (g, w) => {
+      g.beginPath();
+      for (let i = 0; i < 20; i++) {
+        const r = w * (i % 2 ? 0.3 : 0.48), a = i * Math.PI / 10;
+        g.lineTo(w / 2 + r * Math.cos(a), w / 2 + r * Math.sin(a));
+      }
+      g.closePath();
+      g.fillStyle = '#ffd43b'; g.fill(); g.lineWidth = 8; g.strokeStyle = '#ff5a1f'; g.stroke();
+      g.fillStyle = '#b3200b'; g.font = '900 62px system-ui, sans-serif'; g.fillText('BAM !', w / 2, w / 2);
+    });
+    this.bangs.push({ panel, age: 0 });
+  }
+
+  update(dt) {
+    this.bangs = this.bangs.filter(b => {
+      b.age += dt;
+      const k = b.age / BANG_TIME;
+      if (k >= 1) { b.panel.dispose(); return false; }
+      b.panel.sprite.scale.setScalar(0.3 + 1.1 * Math.sqrt(k));
+      b.panel.sprite.material.opacity = Math.min(1, 2 - 2 * k);
+      return true;
+    });
     const { players, fight } = this;
     this.death.sprite.visible = fight.dead;
     // mes vies, au-dessus de ma main gauche
-    this.lives.sprite.visible = players.online && !fight.ko;
+    this.lives.sprite.visible = players.online;
     this.lives.sprite.position.copy(fight.player.hands[0].last);
     this.lives.sprite.position.y += 0.13;
     this.lives.draw(fight.lives, (g, w, h) => hearts(g, fight.lives, w / 2, h / 2, 50));
 
-    // la barre de K.O. : seulement pour les joueurs que j'ai tapés
     players.others.forEach((other, id) => {
-      if (!fight.canSeeBar(id)) return;
+      if (!other.gorilla) return;
       if (!this.bars.has(id)) this.bars.set(id, new Panel(this.scene, 0.62, 0.2, 384));
-      const bar = this.bars.get(id), [hits, lives] = other.target.s ?? [0, LIVES], ko = !!other.target.k;
+      const bar = this.bars.get(id), [hits, lives] = other.target.s ?? [0, LIVES], ko = !!other.target.k, mine = fight.canSeeBar(id);
+      // une vie perdue alors qu'il était déjà K.O. : il s'est écrasé
+      if (ko && bar.ko && lives < bar.seenLives) { this.bang(other.head); this.onEvent?.('slam', other.head); }
+      else if (ko && bar.ko === false) this.onEvent?.('ko', other.head);
+      bar.ko = ko; bar.seenLives = lives;
       bar.sprite.position.copy(other.head);
       bar.sprite.position.y += 0.38;
-      bar.draw(`${hits} ${lives} ${ko}`, (g, w, h) => {
+      bar.draw(`${lives} ${mine ? `${hits} ${ko}` : ''}`, (g, w, h) => {
         const full = ko ? 1 : hits / HITS_TO_KO, top = h * 0.5, x = 8, size = w - 16, tall = h * 0.42;
         hearts(g, lives, w / 2, h * 0.24, 46);
+        if (!mine) return; // la barre n'est que pour celui qui tape
         g.fillStyle = '#12101cd0'; g.fillRect(x, top, size, tall);
         g.fillStyle = ko ? '#ff3b3b' : full > 0.7 ? '#ff7b2e' : '#ffd43b'; g.fillRect(x + 5, top + 5, (size - 10) * full, tall - 10);
         g.fillStyle = '#12101c';
@@ -74,7 +107,7 @@ export class Display {
       });
     });
     this.bars.forEach((bar, id) => {
-      if (players.others.has(id) && fight.canSeeBar(id)) return;
+      if (players.others.has(id)) return;
       bar.dispose();
       this.bars.delete(id);
     });
