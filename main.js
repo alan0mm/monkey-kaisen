@@ -1,12 +1,13 @@
 import * as THREE from 'three';
 import { GorillaPlayer } from './locomotion.js';
 import { buildWorld, SPAWN } from './world.js?v=7';
-import { Gorilla } from './gorille.js?v=6';
-import { Players } from './joueurs.js?v=5';
-import { Fight } from './bagarre.js?v=4';
-import { Display } from './affichage.js?v=3';
+import { Gorilla } from './gorille.js?v=7';
+import { Players } from './joueurs.js?v=6';
+import { Fight } from './bagarre.js?v=5';
+import { Display } from './affichage.js?v=4';
 import { Destruction } from './destruction.js?v=1';
-import { Computer } from './pc.js';
+import { Computer } from './pc.js?v=2';
+import { Power, PowerEffects } from './pouvoir.js?v=1';
 
 const V = (x, y, z) => new THREE.Vector3(x, y, z);
 
@@ -77,6 +78,12 @@ const players = new Players(scene, { makeGorilla: () => gorilla?.another() ?? nu
 const computer = new Computer(scene, physics, {
   onEnter: code => { fight.reset(); destruction.setHoles([]); players.join(code); },
   onQuit: () => players.leave(),
+  onOption: label => {
+    if (label !== 'OPTION 1') return null;
+    if (power.toggle()) { sound(90, 700, 0.5, 0.25, 'sawtooth'); return 'YUJI ÉQUIPÉ !'; }
+    sound(500, 90, 0.35, 0.15, 'sawtooth');
+    return 'YUJI ENLEVÉ';
+  },
   onKey: hand => { clickSound(); sources[hand]?.gamepad?.hapticActuators?.[0]?.pulse?.(0.6, 30); },
 });
 computer.load('clavier.glb').then(() => { renderer.shadowMap.needsUpdate = true; }).catch(error => console.error('Clavier non chargé :', error));
@@ -105,8 +112,27 @@ function sound(from, to, length, volume, type) {
 // --- Bagarre : taper, tomber K.O., ramasser ----------------------------------
 const buzz = (i, strength, ms) => sources[i]?.gamepad?.hapticActuators?.[0]?.pulse?.(strength, ms);
 const slamSound = volume => sound(120, 28, 0.45, volume, 'square');
+// Le personnage « Yuji » : poings bleus et éclair noir (A au moment où le poing touche)
+const effects = new PowerEffects(scene);
+const power = new Power({
+  onFlash: ({ id, point, push, hand }) => {
+    players.net.send({ t: 'hit', to: id, d: round2(push), f: 1, p: round2(point) });
+    showFlash(point, push);
+    buzz(hand, 1, 300); buzz(1 - hand, 0.5, 150);
+  },
+  onReset: () => { sound(500, 1300, 0.12, 0.2, 'triangle'); },
+});
+const round2 = v => v.toArray().map(x => Math.round(x * 100) / 100);
+function showFlash(point, push) {
+  effects.flash(point, push);
+  const near = 1 / (1 + point.distanceTo(player.head()) / 6);
+  sound(1800, 40, 0.25, 0.4 * near, 'sawtooth');
+  sound(70, 22, 0.9, 0.8 * near, 'square');
+  crashSound(0.8 * near, 0);
+}
+players.onFlash = m => showFlash(V(...m.p), V(...m.d));
 const fight = new Fight({
-  player, players, physics, gorilla: () => gorilla,
+  player, players, physics, power, gorilla: () => gorilla,
   onPunch: i => { sound(220, 60, 0.12, 0.35, 'triangle'); buzz(i, 0.9, 60); },
   onHurt: force => { sound(150, 45, 0.16, 0.4, 'triangle'); buzz(0, 0.3 + force * 0.6, 90); buzz(1, 0.3 + force * 0.6, 90); },
   onKO: () => { sound(320, 35, 0.7, 0.4, 'sawtooth'); buzz(0, 1, 400); buzz(1, 1, 400); },
@@ -206,7 +232,7 @@ function readXR(frame) {
     if (!gripped[i] && grip > 0.6) { gripped[i] = true; fight.grab(i, player.hands[i].last, 0.35); }
     else if (gripped[i] && grip < 0.4) { gripped[i] = false; fight.release(i); }
     const down = !!pad.buttons[4]?.pressed; // A ou X : retour au départ
-    if (down && !pressed[i] && vrReady && !fight.ko) respawn();
+    if (down && !pressed[i] && vrReady && !fight.ko) { if (i === 1 && power.equipped) power.press(); else respawn(); } // avec le personnage, A lance l'éclair noir
     pressed[i] = down;
     if (i === 1) {
       const x = pad.axes[2] ?? pad.axes[0] ?? 0;
@@ -227,6 +253,7 @@ addEventListener('keydown', e => {
   if (e.repeat) return;
   keys.add(e.code);
   if (e.code === 'KeyR' && !fight.ko) respawn();
+  if (e.code === 'KeyQ' && !fight.ko) power.press(); // la touche A d'un clavier français
   if (e.code === 'KeyE') { // ramasser un joueur K.O., puis le lancer devant soi
     if (fight.holding) fight.release(1, camera.getWorldDirection(V(0, 0, 0)).multiplyScalar(7).add(V(0, 2.5, 0)));
     else fight.grab(1, player.head(), 1.8);
@@ -324,7 +351,11 @@ function loop(now, frame) {
   rig.rotation.y = player.yaw;
   handMeshes.forEach((mesh, i) => mesh.position.copy(player.hands[i].last));
   const [head, headQuat, hands, bodyQuat] = poseGorilla();
-  players.update(dt, head, headQuat, hands, bodyQuat, fight.state(), fight.score());
+  players.update(dt, head, headQuat, hands, bodyQuat, fight.state(), fight.score(), power.equipped ? 1 : undefined);
+  gorilla?.wear(power.equipped);
+  const strong = power.equipped && gorilla ? [gorilla] : [];
+  players.others.forEach(o => { if (o.gorilla && o.target.e === 1) strong.push(o.gorilla); });
+  effects.update(dt, strong, player.head());
   display.update(dt);
   destruction.update(dt, player.head());
   updateComputer(dt);
@@ -353,4 +384,4 @@ async function checkVR() {
 checkVR();
 navigator.xr?.addEventListener?.('devicechange', checkVR);
 
-window.turbo = { player, physics, keys, look, readDesktop, simulate, respawn, scene, renderer, handPose, headRot, poseGorilla, players, fight, cars, display, destruction, loop, computer, camera, get gorilla() { return gorilla; } }; // pour le débogage
+window.turbo = { player, physics, keys, look, readDesktop, simulate, respawn, scene, renderer, handPose, headRot, poseGorilla, players, fight, cars, display, destruction, power, effects, showFlash, loop, computer, camera, get gorilla() { return gorilla; } }; // pour le débogage

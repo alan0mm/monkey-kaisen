@@ -3,6 +3,7 @@
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { clone } from 'three/addons/utils/SkeletonUtils.js';
+import { makeCostume } from './costume.js?v=1';
 
 const SCALE = 0.5;          // le modèle fait environ 2 m de haut : on le réduit de moitié
 const BODY_LEAN = 0.5;      // part de l'inclinaison de la tête reprise par le corps (0 = toujours droit, 1 = collé à la tête)
@@ -49,6 +50,7 @@ export class Gorilla {
   constructor(root, { handRadius = 0.05, firstPerson = true } = {}) {
     this.root = root;
     this.handRadius = handRadius;
+    this.firstPerson = firstPerson;
     root.scale.setScalar(SCALE);
     const bones = this.bones = {};
     root.traverse(o => {
@@ -64,8 +66,17 @@ export class Gorilla {
     const neck = worldPos(bones.Tete).sub(worldPos(root));
     this.neckToEyes = new THREE.Vector3(0, EYES_UP * SCALE - neck.y, neck.z - EYES_FORWARD * SCALE);
     this.neckToRoot = new THREE.Vector3(neck.x, -neck.y, neck.z);
+    this.setCostume = makeCostume(root, bones, firstPerson);
+    this.wear(false);
     this.rest = Object.values(bones).map(bone => ({ bone, q: bone.quaternion.clone() }));
     this.arms = SIDES.map(s => this.prepareArm(s));
+  }
+
+  // met ou enlève le costume du personnage
+  wear(on) {
+    if (on === this.dressed) return;
+    this.dressed = on;
+    this.setCostume(on);
   }
 
   // la géométrie et les matières sont partagées entre tous les singes : on ne libère que le squelette

@@ -15,14 +15,14 @@ const index = (x, n) => Number.isInteger(x) && x >= 0 && x < n;
 const isId = x => typeof x === 'string' && x.length < 100;
 const validKO = m => m.k === undefined ? m.b === undefined
   : numbers(m.b, 4, 1.01) && Array.isArray(m.k) && m.k.length === 3 && isId(m.k[0]) && index(m.k[1], 2) && index(m.k[2], 5);
-// { s: [coups reçus, vies], c: l'heure de l'hôte } : facultatifs
+// { s: [coups reçus, vies], c: l'heure de l'hôte, e: le personnage équipé } : facultatifs
 const validExtra = m => (m.s === undefined || (Array.isArray(m.s) && m.s.length === 2 && m.s.every(x => index(x, 20))))
-  && (m.c === undefined || (Number.isFinite(m.c) && Math.abs(m.c) < 1e11));
+  && (m.e === undefined || index(m.e, 2)) && (m.c === undefined || (Number.isFinite(m.c) && Math.abs(m.c) < 1e11));
 const validPose = m => validKO(m) && validExtra(m) && numbers(m.h, 3, LIMIT) && numbers(m.q, 4, 1.01) && Array.isArray(m.m) && m.m.length === 2
   && m.m.every(x => Array.isArray(x) && numbers(x[0], 3, LIMIT) && numbers(x[1], 4, 1.01) && numbers(x[2], 3, 1));
 
-// les messages de bagarre, pour un seul joueur (to) : coup, prise, lâcher
-const validEvent = m => isId(m.to) && (m.t === 'hit' ? numbers(m.d, 3, 10) : m.t === 'grab' ? index(m.i, 2) && index(m.p, 5) : m.t === 'drop' && numbers(m.v, 3, 20));
+// les messages de bagarre, pour un seul joueur (to) : coup (f, p : un éclair noir, et où), prise, lâcher
+const validEvent = m => isId(m.to) && (m.t === 'hit' ? numbers(m.d, 3, 10) && (m.f === undefined || (m.f === 1 && numbers(m.p, 3, LIMIT))) : m.t === 'grab' ? index(m.i, 2) && index(m.p, 5) : m.t === 'drop' && numbers(m.v, 3, 20));
 
 // la destruction : un mur vient de casser (tout le monde), ou tous les trous de la salle (de l'hôte, à l'arrivée)
 const validBoom = m => m.t === 'boom' && Destruction.valid(m);
@@ -68,6 +68,7 @@ export class Players {
     if (m.t === 'bye' && !this.net.isHost) { this.drop(m.id); return; }
     if (validBoom(m)) { if (m.from !== this.net.myId) this.onBoom?.(m); return; }
     if (m.t === 'holes') { if (!this.net.isHost && validHoles(m)) this.onHoles?.(m.h.filter(Destruction.validHole)); return; }
+    if (validEvent(m) && m.f && m.from !== this.net.myId) this.onFlash?.(m); // tout le monde voit l'éclair noir
     if (validEvent(m)) { this.onEvent?.(m); return; }
     if (m.t !== 'p' || typeof m.from !== 'string' || m.from === this.net.myId || !validPose(m)) return;
     if (m.c !== undefined && !this.net.isHost && m.from === this.net.host?.peer) {
@@ -100,9 +101,10 @@ export class Players {
   }
 
   // à chaque image : head, headQuat, hands et bodyQuat comme pour Gorilla.pose ; ko : l'état d'un joueur K.O. (Fight.state)
-  update(dt, head, headQuat, hands, bodyQuat, ko, score) {
+  update(dt, head, headQuat, hands, bodyQuat, ko, score, character) {
     this.pose = { h: round(head), q: round(headQuat), m: hands.map(h => [round(h.position), round(h.quaternion), h.curl.map(c => Math.round(c * 100) / 100)]) };
     if (score) this.pose.s = score;
+    if (character) this.pose.e = character;
     if (ko) Object.assign(this.pose, { b: round(bodyQuat), k: ko });
     if (now() - this.sent >= SEND_EVERY) this.send();
     const k = 1 - Math.exp(-18 * dt);
@@ -134,6 +136,7 @@ export class Players {
         const move = holder?.[hand].position.clone().sub(grabPoints(o.head, o.quat, o.body, o.hands, o.gorilla.neckToEyes)[point]);
         if (move && move.length() < 5) [o.head, o.hands[0].position, o.hands[1].position].forEach(p => p.add(move));
       }
+      o.gorilla.wear(o.target.e === 1);
       o.gorilla.pose(o.head, o.quat, o.hands, o.down ? o.body : null);
     });
   }

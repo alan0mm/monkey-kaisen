@@ -2,6 +2,7 @@
 // Celui qui tape annonce le coup ; celui qui est tapé compte ses coups et calcule sa propre chute.
 import * as THREE from 'three';
 import { Ragdoll, grabPoints } from './ragdoll.js?v=4';
+import { FLASH_HITS, isBehind } from './pouvoir.js?v=1';
 
 export const HITS_TO_KO = 5;  // nombre de coups avant de tomber
 export const LIVES = 5;       // nombre de K.O. avant de mourir
@@ -22,8 +23,8 @@ const now = () => performance.now() / 1000;
 
 export class Fight {
   // gorilla() : mon singe ; onPunch(main), onHurt(force), onKO(), onGrab(main) : sons et vibrations
-  constructor({ player, players, physics, gorilla, onPunch, onHurt, onKO, onGrab, onSlam, onDeath, onCrash, respawn }) {
-    Object.assign(this, { player, players, physics, gorilla, onPunch, onHurt, onKO, onGrab, onSlam, onDeath, onCrash, respawn, lastCrash: -9,
+  constructor({ player, players, physics, gorilla, power, onPunch, onHurt, onKO, onGrab, onSlam, onDeath, onCrash, respawn }) {
+    Object.assign(this, { player, players, physics, gorilla, power, onPunch, onHurt, onKO, onGrab, onSlam, onDeath, onCrash, respawn, lastCrash: -9,
       lives: LIVES, dead: false, hits: 0, lastHit: 0, ragdoll: null, wakeAt: 0, safeUntil: 0, holder: null, holding: null, lastFrom: new Map(), lastPunch: new Map(), seen: new Map() });
     this.tracks = [0, 1].map(() => ({ last: null, velocity: V(0, 0, 0), recent: [] }));
     this.lastHead = null;
@@ -54,7 +55,10 @@ export class Fight {
     const other = this.players.others.get(m.from);
     if (!other || m.to !== this.players.net.myId) return;
     const close = V(...other.target.h).distanceTo(this.player.head()) < REACH;
-    if (m.t === 'hit' && close && !other.target.k) this.hurt(m.from, V(...m.d).clampLength(0, 6));
+    if (m.t === 'hit' && close && !other.target.k) {
+      const flash = !!m.f && other.target.e === 1; // un éclair noir : seulement avec le personnage
+      this.hurt(m.from, V(...m.d).clampLength(0, flash ? 9 : 6), flash);
+    }
     else if (m.t === 'grab' && close && this.ragdoll && !other.target.k && (!this.holder || this.holder.id === m.from)) {
       this.holder = { id: m.from, hand: m.i, point: m.p };
       this.ragdoll.grab(m.p);
@@ -68,20 +72,20 @@ export class Fight {
     this.onCrash?.(crash);
   }
 
-  hurt(from, push) {
+  hurt(from, push, flash = false) {
     const t = now();
-    if (this.ragdoll || t < this.safeUntil || t - (this.lastFrom.get(from) ?? -9) < COOLDOWN * 0.3) return;
+    if (this.ragdoll || t < this.safeUntil || (!flash && t - (this.lastFrom.get(from) ?? -9) < COOLDOWN * 0.3)) return;
     const gorilla = this.gorilla();
     if (!gorilla) return;
     this.lastFrom.set(from, t);
     if (t - this.lastHit > FORGET_TIME) this.hits = 0;
     this.lastHit = t;
-    this.hits++;
+    this.hits += flash ? FLASH_HITS : 1;
     if (this.hits < HITS_TO_KO) {
       this.player.velocity.addScaledVector(push, 0.4).add(V(0, 0.8, 0));
       this.onHurt?.(this.hits / HITS_TO_KO);
       // dos au mur : c'est le mur qui prend
-      const wall = push.length() > WALL_PUNCH ? this.physics.rayCast(this.player.head(), push, WALL_REACH) : null;
+      const wall = push.length() > WALL_PUNCH ? this.physics.rayCast(this.player.head(), push, flash ? WALL_REACH * 1.7 : WALL_REACH) : null;
       if (wall && wall.normal.y < 0.6) this.crash({ ...wall, speed: push.length() });
       return;
     }
@@ -165,17 +169,21 @@ export class Fight {
     for (const [id, other] of this.players.others) {
       if (!other.gorilla || other.target.k || t - (this.lastPunch.get(id) ?? -9) < COOLDOWN) continue;
       const { neck, bodyQuat } = other.gorilla.bodyFromHead(other.head, other.quat);
+      const behind = isBehind(this.player.head(), other.head, bodyQuat);
       const body = new THREE.Line3(other.head, neck.addScaledVector(V(0, 1, 0).applyQuaternion(bodyQuat), -BODY_LENGTH + 0.1));
       const near = V(0, 0, 0), p = V(0, 0, 0);
       for (let s = 0; s <= 4; s++) { // tout le trajet de la main pendant cette image
         p.lerpVectors(from, at, s / 4);
         body.closestPointToPoint(p, true, near);
         if (p.distanceTo(near) > HIT_RADIUS) continue;
+        const point = p.clone();
         if (near.sub(from).normalize().dot(velocity) < PUNCH_SPEED * 0.4) break; // la main s'éloigne ou frôle
         this.lastPunch.set(id, t);
         this.seen.set(id, t);
-        this.players.net.send({ t: 'hit', to: id, d: velocity.clone().clampLength(0, 6).toArray() });
-        this.onPunch?.(i);
+        if (!this.power.touch({ id, point, velocity: velocity.clone(), hand: i, behind })) {
+          this.players.net.send({ t: 'hit', to: id, d: velocity.clone().clampLength(0, 6).toArray() });
+          this.onPunch?.(i);
+        }
         break;
       }
     }
