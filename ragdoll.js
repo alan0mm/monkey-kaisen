@@ -4,6 +4,7 @@ import { PhysicsWorld } from './locomotion.js';
 
 const V = (x, y, z) => new THREE.Vector3(x, y, z);
 const Y = V(0, 1, 0), FINGERS = V(0, -1, -1).normalize(); // direction des doigts dans le repère de la manette
+const SLAM_SPEED = 3.5; // vitesse minimale contre un mur pour que l'impact compte (m/s)
 const STEP = 1 / 120, GRAVITY = 9.8, MAX_SPEED = 20, FRICTION = 0.12, ITERATIONS = 10;
 
 // Les boules, dans le repère du corps : origine au cou, regard vers -Z.
@@ -29,14 +30,14 @@ export function grabPoints(eyes, headQuat, bodyQuat, hands, neckToEyes) {
 export class Ragdoll {
   // neck, bodyQuat, hands : la pose au moment du K.O. ; velocity : la vitesse du joueur ; push : l'élan du dernier coup
   constructor(physics, neckToEyes, { neck, bodyQuat, hands, velocity, push }) {
-    Object.assign(this, { physics, neckToEyes, pin: -1, pinAt: V(0, 0, 0), time: 0, near: [], center: V(Infinity, 0, 0) });
+    Object.assign(this, { physics, neckToEyes, pin: -1, pinAt: V(0, 0, 0), time: 0, flying: false, slammed: false, near: [], center: V(Infinity, 0, 0) });
     this.p = REST.map(r => r.clone().applyQuaternion(bodyQuat).add(neck)).concat(hands.map(h => h.clone()));
     // le coup part surtout dans la tête : le corps bascule
     this.v = this.p.map((_, i) => velocity.clone().addScaledVector(push, i === HEAD ? 1.5 : i === PELVIS ? 0.3 : 0.9));
   }
 
-  grab(point) { this.pin = GRAB[point]; this.pinAt.copy(this.p[this.pin]); }
-  throw(velocity) { this.pin = -1; this.v.forEach(v => v.copy(velocity)); }
+  grab(point) { this.flying = false; this.pin = GRAB[point]; this.pinAt.copy(this.p[this.pin]); }
+  throw(velocity) { this.pin = -1; this.flying = velocity.length() > SLAM_SPEED; this.v.forEach(v => v.copy(velocity)); }
 
   step(dt) {
     if (this.pin >= 0 && this.pinAt.distanceTo(this.p[this.pin]) > 2) { // le porteur a fait un grand saut : on le suit d'un coup
@@ -46,6 +47,7 @@ export class Ragdoll {
     this.time = Math.min(this.time + dt, 0.1);
     const steps = Math.floor(this.time / STEP);
     this.time -= steps * STEP;
+    this.movers = this.physics.moversNear(this.p[NECK], 2.5);
     const from = this.pin >= 0 ? this.p[this.pin].clone() : null;
     for (let s = 1; s <= steps; s++) this.substep(from && from.clone().lerp(this.pinAt, s / steps));
   }
@@ -54,7 +56,7 @@ export class Ragdoll {
     const { p, v, pin } = this, before = p.map(x => x.clone());
     if (p[NECK].distanceTo(this.center) > 1) {
       this.center.copy(p[NECK]);
-      this.near = this.physics.all.filter(c => c.box.distanceToPoint(this.center) < 2.5);
+      this.near = this.physics.near(this.center, 2.5);
     }
     p.forEach((x, i) => { v[i].y -= GRAVITY * STEP; v[i].clampLength(0, MAX_SPEED); x.addScaledVector(v[i], STEP); });
     const d = V(0, 0, 0), n = V(0, 0, 0);
@@ -72,10 +74,15 @@ export class Ragdoll {
       }
       p.forEach((x, i) => {
         if (i === pin) return;
-        for (const c of this.near) {
+        for (const c of this.movers.length ? this.near.concat(this.movers) : this.near) {
           const gap = PhysicsWorld.distance(c, x.x, x.y, x.z, n) - RADIUS[i];
           if (gap >= 0) continue;
           x.addScaledVector(n, -gap);
+          // lancé contre un mur (pas le sol, ni un trottoir, ni une voiture)
+          if (this.flying && i < HAND_L && !c.moving && Math.abs(n.y) < 0.5 && c.box.max.y - c.box.min.y > 0.7 && v[i].dot(n) < -SLAM_SPEED) {
+            this.flying = false;
+            this.slammed = true;
+          }
           // frottement : on annule une partie du glissement
           d.copy(x).sub(before[i]).projectOnPlane(n);
           x.addScaledVector(d, -FRICTION);

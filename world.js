@@ -3,6 +3,7 @@ import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { PhysicsWorld } from './locomotion.js';
 import { SOLIDS } from './ville-collisions.js';
+import { Cars, splitCars } from './voitures.js';
 
 export const SPAWN = new THREE.Vector3(0, 0.95, 14); // la tête, sur la place, face au ring
 const SIZE = 154, HEIGHT = 51; // la ville va de -154 à 154 m
@@ -21,6 +22,8 @@ const MATERIALS = {
 // Plus de 1300 blocs : on ne teste que ceux qui sont près du joueur.
 class CityPhysics extends PhysicsWorld {
   all = [];
+  still = [];
+  movers = []; // les voitures
   center = new THREE.Vector3(Infinity, 0, 0);
 
   build() {
@@ -42,17 +45,22 @@ class CityPhysics extends PhysicsWorld {
     this.center.x = Infinity; // la liste proche est à refaire
   }
 
+  near(point, range) { return this.all.filter(c => c.box.distanceToPoint(point) < range); }
+  moversNear(point, range) { return this.movers.filter(c => c.box.distanceToPoint(point) < range); }
+
   // à appeler avant chaque pas de simulation
   focus(head) {
-    if (head.distanceToSquared(this.center) < 4) return;
-    this.center.copy(head);
-    this.colliders = this.all.filter(c => c.box.distanceToPoint(head) < 8);
+    if (head.distanceToSquared(this.center) >= 4) {
+      this.center.copy(head);
+      this.still = this.near(head, 8);
+    }
+    this.colliders = this.still.concat(this.moversNear(head, 6));
   }
 }
 
-function buildPhysics() {
+function buildPhysics(solids) {
   const physics = new CityPhysics();
-  for (const [type, x, y, z, ...v] of SOLIDS) {
+  for (const [type, x, y, z, ...v] of solids) {
     const pos = new THREE.Vector3(x, y, z), quat = q => q.length ? new THREE.Quaternion(...q).normalize() : undefined;
     if (type === 'b') physics.add({ type: 'box', pos, half: new THREE.Vector3(...v.slice(0, 3)), quat: quat(v.slice(3)) });
     else if (type === 'c') physics.add({ type: 'cyl', pos, radius: v[0], halfHeight: v[1], quat: quat(v.slice(2)) });
@@ -99,9 +107,12 @@ function buildLight(scene) {
 }
 
 export function buildWorld(scene) {
-  const physics = buildPhysics(), sky = buildSky(scene);
+  const { solids, parked } = splitCars(SOLIDS), cars = new Cars(parked);
+  const physics = buildPhysics(solids), sky = buildSky(scene);
+  physics.movers = cars.solids;
   buildLight(scene);
   const ready = new GLTFLoader().loadAsync('ville.glb').then(({ scene: city }) => {
+    cars.detach(['mat', 'brillant'].map(name => city.getObjectByName(name)), scene, MATERIALS.brillant);
     city.traverse(o => {
       if (!o.isMesh) return;
       o.material = MATERIALS[o.name] ?? MATERIALS.mat;
@@ -110,5 +121,5 @@ export function buildWorld(scene) {
     });
     scene.add(city);
   });
-  return { physics, sky, ready };
+  return { physics, sky, cars, ready };
 }

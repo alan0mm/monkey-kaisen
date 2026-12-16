@@ -1,7 +1,7 @@
 // Les autres joueurs : chacun envoie sa tête et ses mains 20 fois par seconde, on dessine un singe pour chacun.
 import * as THREE from 'three';
 import { createNet } from './net.js';
-import { grabPoints } from './ragdoll.js';
+import { grabPoints } from './ragdoll.js?v=2';
 
 const SEND_EVERY = 50, TIMEOUT = 6000, MAX_PLAYERS = 8, LIMIT = 400;
 const now = () => performance.now();
@@ -14,7 +14,10 @@ const index = (x, n) => Number.isInteger(x) && x >= 0 && x < n;
 const isId = x => typeof x === 'string' && x.length < 100;
 const validKO = m => m.k === undefined ? m.b === undefined
   : numbers(m.b, 4, 1.01) && Array.isArray(m.k) && m.k.length === 3 && isId(m.k[0]) && index(m.k[1], 2) && index(m.k[2], 5);
-const validPose = m => validKO(m) && numbers(m.h, 3, LIMIT) && numbers(m.q, 4, 1.01) && Array.isArray(m.m) && m.m.length === 2
+// { s: [coups reçus, vies], c: l'heure de l'hôte } : facultatifs
+const validExtra = m => (m.s === undefined || (Array.isArray(m.s) && m.s.length === 2 && m.s.every(x => index(x, 20))))
+  && (m.c === undefined || (Number.isFinite(m.c) && Math.abs(m.c) < 1e11));
+const validPose = m => validKO(m) && validExtra(m) && numbers(m.h, 3, LIMIT) && numbers(m.q, 4, 1.01) && Array.isArray(m.m) && m.m.length === 2
   && m.m.every(x => Array.isArray(x) && numbers(x[0], 3, LIMIT) && numbers(x[1], 4, 1.01) && numbers(x[2], 3, 1));
 
 // les messages de bagarre, pour un seul joueur (to) : coup, prise, lâcher
@@ -23,7 +26,7 @@ const validEvent = m => isId(m.to) && (m.t === 'hit' ? numbers(m.d, 3, 10) : m.t
 export class Players {
   // makeGorilla() : un nouveau singe (ou null s'il n'est pas encore chargé) ; onStatus() : l'état a changé
   constructor(scene, { makeGorilla, onStatus }) {
-    Object.assign(this, { scene, makeGorilla, onStatus, others: new Map(), full: false, pose: null, sent: 0 });
+    Object.assign(this, { scene, makeGorilla, onStatus, others: new Map(), full: false, pose: null, sent: 0, late: 0 });
     this.net = createNet({
       onMessage: m => this.receive(m),
       onStatus: s => { if (s !== 'connecté') this.clear(); this.onStatus?.(); },
@@ -41,6 +44,8 @@ export class Players {
   }
 
   get online() { return this.net.online(); }
+  // l'heure commune à la salle (s) : celle de l'hôte
+  get time() { return Date.now() / 1000 + this.late; }
   get count() { return this.others.size + 1; }
 
   join(code) { this.full = false; this.net.join(code); }
@@ -51,6 +56,10 @@ export class Players {
     if (m.t === 'bye' && !this.net.isHost) { this.drop(m.id); return; }
     if (validEvent(m)) { this.onEvent?.(m); return; }
     if (m.t !== 'p' || typeof m.from !== 'string' || m.from === this.net.myId || !validPose(m)) return;
+    if (m.c !== undefined && !this.net.isHost && m.from === this.net.host?.peer) {
+      const gap = m.c - this.time;
+      this.late += Math.abs(gap) > 0.5 ? gap : gap * 0.05; // grand écart : d'un coup ; petit : en douceur
+    }
     let o = this.others.get(m.from);
     if (!o) {
       if (this.others.size >= MAX_PLAYERS) return;
@@ -73,12 +82,13 @@ export class Players {
 
   send() {
     this.sent = now();
-    if (this.pose && this.online) this.net.send({ t: 'p', ...this.pose });
+    if (this.pose && this.online) this.net.send({ t: 'p', ...this.pose, ...(this.net.isHost && { c: Math.round(this.time * 1000) / 1000 }) });
   }
 
   // à chaque image : head, headQuat, hands et bodyQuat comme pour Gorilla.pose ; ko : l'état d'un joueur K.O. (Fight.state)
-  update(dt, head, headQuat, hands, bodyQuat, ko) {
+  update(dt, head, headQuat, hands, bodyQuat, ko, score) {
     this.pose = { h: round(head), q: round(headQuat), m: hands.map(h => [round(h.position), round(h.quaternion), h.curl.map(c => Math.round(c * 100) / 100)]) };
+    if (score) this.pose.s = score;
     if (ko) Object.assign(this.pose, { b: round(bodyQuat), k: ko });
     if (now() - this.sent >= SEND_EVERY) this.send();
     const k = 1 - Math.exp(-18 * dt);

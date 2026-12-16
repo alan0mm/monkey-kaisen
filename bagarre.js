@@ -1,10 +1,13 @@
 // La bagarre : taper les autres joueurs, tomber K.O. au bout de quelques coups, ramasser et lancer les K.O.
 // Celui qui tape annonce le coup ; celui qui est tapé compte ses coups et calcule sa propre chute.
 import * as THREE from 'three';
-import { Ragdoll, grabPoints } from './ragdoll.js';
+import { Ragdoll, grabPoints } from './ragdoll.js?v=2';
 
 export const HITS_TO_KO = 5;  // nombre de coups avant de tomber
+export const LIVES = 5;       // nombre de K.O. avant de mourir
 const KO_TIME = 8;            // durée du K.O. (s)
+const SLAM_TIME = 1;          // lancé contre un bâtiment : on se relève après ce temps, mais on perd une vie de plus (s)
+const DEATH_TIME = 3;         // avant de revenir au départ avec toutes ses vies (s)
 const SAFE_TIME = 2;          // après le réveil, on ne peut pas être tapé (s)
 const FORGET_TIME = 10;       // sans nouveau coup, le compteur revient à zéro (s)
 const PUNCH_SPEED = 1.8;      // vitesse minimale de la main, par rapport à son propre corps (m/s)
@@ -17,15 +20,32 @@ const now = () => performance.now() / 1000;
 
 export class Fight {
   // gorilla() : mon singe ; onPunch(main), onHurt(force), onKO(), onGrab(main) : sons et vibrations
-  constructor({ player, players, physics, gorilla, onPunch, onHurt, onKO, onGrab }) {
-    Object.assign(this, { player, players, physics, gorilla, onPunch, onHurt, onKO, onGrab,
-      hits: 0, lastHit: 0, ragdoll: null, wakeAt: 0, safeUntil: 0, holder: null, holding: null, lastFrom: new Map(), lastPunch: new Map() });
+  constructor({ player, players, physics, gorilla, onPunch, onHurt, onKO, onGrab, onSlam, onDeath, respawn }) {
+    Object.assign(this, { player, players, physics, gorilla, onPunch, onHurt, onKO, onGrab, onSlam, onDeath, respawn,
+      lives: LIVES, dead: false, hits: 0, lastHit: 0, ragdoll: null, wakeAt: 0, safeUntil: 0, holder: null, holding: null, lastFrom: new Map(), lastPunch: new Map(), seen: new Map() });
     this.tracks = [0, 1].map(() => ({ last: null, velocity: V(0, 0, 0) }));
     this.lastHead = null;
     players.onEvent = m => this.receive(m);
   }
 
   get ko() { return !!this.ragdoll; }
+
+  // la barre de K.O. d'un joueur : seulement pour celui qui l'a tapé, jusqu'à ce que les coups soient oubliés
+  canSeeBar(id) {
+    const other = this.players.others.get(id), since = now() - (this.seen.get(id) ?? -99);
+    return !!other && this.seen.has(id) && (since < 1 || !!other.target.k || (since < FORGET_TIME * 3 && other.target.s?.[0] > 0));
+  }
+
+  // nouvelle salle : on repart à neuf
+  reset() { this.lives = LIVES; this.hits = 0; this.seen.clear(); }
+
+  loseLife() {
+    this.lives = Math.max(0, this.lives - 1);
+    if (this.lives) return;
+    this.dead = true;
+    this.wakeAt = now() + DEATH_TIME;
+    this.onDeath?.();
+  }
 
   // --- Ce que je reçois ---
   receive(m) {
@@ -61,6 +81,7 @@ export class Fight {
     this.wakeAt = t + KO_TIME;
     this.hits = 0;
     this.onKO?.();
+    this.loseLife();
   }
 
   freed(velocity) {
@@ -72,8 +93,10 @@ export class Fight {
     if (!this.ragdoll) return;
     const head = this.ragdoll.standUp();
     this.ragdoll = this.holder = null;
+    const died = this.dead;
+    this.dead = false;
     this.safeUntil = now() + SAFE_TIME;
-    this.player.teleport(head);
+    if (died) { this.lives = LIVES; this.respawn(); } else this.player.teleport(head);
   }
 
   // --- Pendant mon K.O. : remplace player.step ---
@@ -85,14 +108,26 @@ export class Fight {
       else this.ragdoll.pinAt.copy(other.hands[this.holder.hand].position);
     }
     this.ragdoll.step(dt);
+    if (this.ragdoll.slammed) {
+      this.ragdoll.slammed = false;
+      if (!this.dead) {
+        this.wakeAt = Math.min(this.wakeAt, now() + SLAM_TIME);
+        this.onSlam?.();
+        this.loseLife();
+      }
+    }
     this.player.teleport(this.ragdoll.pose().eyes); // ma vue suit le corps ; la tête reste libre de regarder autour
   }
 
   // l'état envoyé avec ma pose : [qui me tient, par quelle main, par quel endroit], ou rien si je suis debout
   state() { return this.ragdoll ? [this.holder?.id ?? '', this.holder?.hand ?? 0, this.holder?.point ?? 0] : undefined; }
 
+  // envoyé aussi : mes coups reçus et mes vies
+  score() { return [this.hits, this.lives]; }
+
   // --- Ce que je fais ---
   update(dt) {
+    if (this.hits && now() - this.lastHit > FORGET_TIME) this.hits = 0;
     const t = now(), head = this.player.head(), headMove = this.lastHead ? head.clone().sub(this.lastHead) : V(0, 0, 0);
     this.lastHead = head;
     this.player.hands.forEach((hand, i) => {
@@ -123,6 +158,7 @@ export class Fight {
         if (p.distanceTo(near) > HIT_RADIUS) continue;
         if (near.sub(from).normalize().dot(velocity) < PUNCH_SPEED * 0.4) break; // la main s'éloigne ou frôle
         this.lastPunch.set(id, t);
+        this.seen.set(id, t);
         this.players.net.send({ t: 'hit', to: id, d: velocity.clone().clampLength(0, 6).toArray() });
         this.onPunch?.(i);
         break;

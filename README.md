@@ -20,12 +20,18 @@ Sur la place, à droite du départ, il y a un PC. Tape un code (6 lettres ou chi
 
 ## Bagarre
 
-Au bout de 5 coups, un joueur tombe K.O. pendant 8 secondes : son corps devient tout mou, il ne contrôle plus ses mains et les autres peuvent le ramasser et le lancer. Sans nouveau coup pendant 10 secondes, le compteur revient à zéro. Réglages en haut de `bagarre.js` (`HITS_TO_KO`, `KO_TIME`…).
+Au bout de 5 coups, un joueur tombe K.O. pendant 8 secondes : son corps devient tout mou, il ne contrôle plus ses mains et les autres peuvent le ramasser et le lancer. Seul celui qui tape voit la barre de K.O. au-dessus de la tête de sa victime.
+
+Chacun a 5 vies (les cœurs au-dessus de la main gauche) et en perd une à chaque K.O. Être lancé contre un bâtiment en coûte une de plus, mais on se relève au bout d'une seconde. À zéro, on meurt et on revient au départ avec 5 vies.
+
+Sans nouveau coup pendant 10 secondes, le compteur revient à zéro. Réglages en haut de `bagarre.js` (`HITS_TO_KO`, `KO_TIME`…).
 
 ## Fichiers
 
 - `locomotion.js` : portage de `Player.cs` et collisions. La vitesse se règle dans `SPEEDS.rapide` (`maxJumpSpeed`, `jumpMultiplier`).
 - `ville.glb` : la ville, faite dans Blender ; `ville-collisions.js` : ses collisions
+- `voitures.js` : les voitures qui roulent, les mêmes pour toute la salle
+- `affichage.js` : barre de K.O., vies, message de mort
 - `world.js` : charge la ville, ciel, lumière, collisions
 - `gorille.js` + `gorille.glb` : le singe, qui suit la tête et les mains
 - `pc.js` + `clavier.glb` : le PC de la place et son clavier
