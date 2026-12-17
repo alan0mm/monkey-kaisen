@@ -54,6 +54,19 @@ export class Display {
     });
   }
 
+  // un message devant les yeux pendant quelques secondes
+  say(lines, time = 6) {
+    this.notice?.panel.dispose();
+    const panel = new Panel(this.death.sprite.parent, 1.2, 0.36, 640, true);
+    panel.sprite.position.set(0, -0.15, -1.6);
+    panel.draw(lines.join('|'), (g, w, h) => {
+      g.fillStyle = '#12101ce8'; g.fillRect(0, 0, w, h);
+      g.fillStyle = '#9b5cff'; g.fillRect(0, 0, w, 8);
+      lines.forEach((line, i) => { g.fillStyle = i ? '#d8d3ea' : '#ffffff'; g.font = `${i ? 500 : 800} ${i ? 32 : 42}px system-ui, sans-serif`; g.fillText(line, w / 2, h * (0.34 + i * 0.36)); });
+    });
+    this.notice = { panel, age: 0, time };
+  }
+
   // une étoile « BAM ! » qui grossit puis disparaît
   bang(position) {
     const panel = new Panel(this.scene, 1, 1, 256);
@@ -82,6 +95,11 @@ export class Display {
     });
     const { players, fight } = this;
     this.death.sprite.visible = fight.dead;
+    if (this.notice) {
+      this.notice.age += dt;
+      this.notice.panel.sprite.visible = this.notice.age < this.notice.time;
+      if (!this.notice.panel.sprite.visible) { this.notice.panel.dispose(); this.notice = null; }
+    }
     // mes vies, au-dessus de ma main gauche
     this.lives.sprite.visible = players.online;
     this.lives.sprite.position.copy(fight.player.hands[0].last);
@@ -113,9 +131,16 @@ export class Display {
       bar.ko = ko; bar.seenLives = lives;
       bar.sprite.position.copy(other.head);
       bar.sprite.position.y += 0.38;
-      bar.draw(`${lives} ${mine ? `${hits} ${ko}` : ''}`, (g, w, h) => {
+      bar.draw(`${lives} ${mine ? `${hits} ${ko}` : ''} ${!!other.talking}`, (g, w, h) => {
         const full = ko ? 1 : hits / HITS_TO_KO, top = h * 0.5, x = 8, size = w - 16, tall = h * 0.42;
         hearts(g, lives, w / 2, h * 0.24, 46);
+        if (other.talking) { // il parle : un haut-parleur vert
+          const x = w - 22, y = h * 0.24;
+          g.fillStyle = '#51cf66'; g.fillRect(x - 16, y - 7, 8, 14);
+          g.beginPath(); g.moveTo(x - 8, y - 7); g.lineTo(x, y - 14); g.lineTo(x, y + 14); g.lineTo(x - 8, y + 7); g.fill();
+          g.strokeStyle = '#51cf66'; g.lineWidth = 3;
+          for (const r of [7, 13]) { g.beginPath(); g.arc(x + 2, y, r, -0.9, 0.9); g.stroke(); }
+        }
         if (!mine) return; // la barre n'est que pour celui qui tape
         g.fillStyle = '#12101cd0'; g.fillRect(x, top, size, tall);
         g.fillStyle = ko ? '#ff3b3b' : full > 0.7 ? '#ff7b2e' : '#ffd43b'; g.fillRect(x + 5, top + 5, (size - 10) * full, tall - 10);

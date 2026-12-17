@@ -21,6 +21,10 @@ Jeu WebXR dans une ville, pour tester la locomotion de [GorillaLocomotion](https
 
 Sur la place, à droite du départ, il y a un PC. Tape un code (6 lettres ou chiffres au maximum) puis ENTRÉE : tous ceux qui tapent le même code se retrouvent dans le même serveur (8 joueurs au maximum). DELETE efface, QUIT quitte la salle. En VR on tape avec le bout du doigt ; sur ordinateur on vise la touche et on clique.
 
+## Chat vocal
+
+On entend les autres joueurs de la salle depuis leur singe, plus fort de près. Au lancement, si le micro n'est pas encore autorisé, un bouton « Activer le chat vocal » apparaît (et un message en VR). La touche MICRO du PC allume le micro, puis le coupe ou le remet. Un haut-parleur vert s'affiche au-dessus de celui qui parle. On entend les autres même sans micro.
+
 ## Bagarre
 
 Au bout de 5 coups, un joueur tombe K.O. pendant 8 secondes : son corps devient tout mou, il ne contrôle plus ses mains et les autres peuvent le ramasser et le lancer. Tout le monde voit les vies au-dessus de chaque joueur ; seul celui qui tape voit aussi la barre de K.O. de sa victime.
@@ -60,6 +64,7 @@ Un joueur qui percute un mur assez vite y laisse un vrai trou : lancé, porté e
 - `world.js` : charge la ville, ciel, lumière, collisions
 - `gorille.js` + `gorille.glb` : le singe, qui suit la tête et les mains
 - `pc.js` + `clavier.glb` : le PC de la place et son clavier
+- `voix.js` : le chat vocal
 - `joueurs.js` + `net.js` : le multijoueur avec [PeerJS](https://peerjs.com)
 - `bagarre.js` : coups, K.O., ramassage ; `ragdoll.js` : le corps tout mou
 - `telekinesie.js` : la télékinésie, les arbres qui bougent, les dégâts des voitures

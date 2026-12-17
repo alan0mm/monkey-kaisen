@@ -2,13 +2,14 @@ import * as THREE from 'three';
 import { GorillaPlayer } from './locomotion.js';
 import { buildWorld, SPAWN } from './world.js?v=8';
 import { Gorilla } from './gorille.js?v=8';
-import { Players } from './joueurs.js?v=7';
+import { Players } from './joueurs.js?v=8';
 import { Fight } from './bagarre.js?v=6';
-import { Display } from './affichage.js?v=5';
+import { Display } from './affichage.js?v=6';
 import { Destruction } from './destruction.js?v=1';
-import { Computer } from './pc.js?v=3';
+import { Computer } from './pc.js?v=4';
 import { Power, PowerEffects } from './pouvoir.js?v=1';
 import { Telekinesis } from './telekinesie.js?v=1';
+import { Voice } from './voix.js?v=1';
 
 const V = (x, y, z) => new THREE.Vector3(x, y, z);
 
@@ -81,6 +82,7 @@ const computer = new Computer(scene, physics, {
   onQuit: () => players.leave(),
   onOption: label => {
     // un seul personnage à la fois
+    if (label === 'MICRO') { toggleMic(); return voice.stream ? (voice.muted ? 'MICRO…' : 'MICRO COUPÉ') : 'AUTORISE LE MICRO…'; }
     const [mine, other, name] = label === 'OPTION 1' ? [power, tk, 'YUJI'] : label === 'OPTION 2' ? [tk, power, 'MOB'] : [];
     if (!mine) return null;
     if (other.equipped) other.toggle();
@@ -218,6 +220,30 @@ const tk = new Telekinesis({
 });
 fight.tk = tk;
 players.onThing = m => tk.receive(m);
+// --- Chat vocal : on entend les autres depuis leur singe ; touche MICRO du PC pour allumer ou couper ---
+const listener = new THREE.AudioListener();
+camera.add(listener);
+const micButton = Object.assign(document.createElement('button'), { id: 'micro', textContent: '🎤 Activer le chat vocal' });
+micButton.style.cssText = 'position:fixed;left:50%;top:20px;transform:translateX(-50%);min-height:44px;padding:0 22px;border:0;border-radius:8px;background:#6b3fd6;color:#fff;font:600 16px system-ui,sans-serif;cursor:pointer';
+micButton.hidden = true;
+document.body.append(micButton);
+const voice = new Voice(scene, players, listener, () => {
+  computer.setMic(voice.on ? { text: '🎤 MICRO ALLUMÉ', color: '#69db7c' }
+    : voice.stream ? { text: '🔇 MICRO COUPÉ (touche MICRO)', color: '#ffc078' }
+      : { text: '🎤 CHAT VOCAL DÉSACTIVÉ : touche MICRO', color: '#ff8787' });
+  micButton.hidden = !!voice.stream || vr;
+  computer.message = '';
+  computer.draw();
+});
+async function toggleMic() {
+  const on = await voice.toggle();
+  if (!voice.stream) display.say(['MICRO REFUSÉ', 'Autorise le micro dans le navigateur, puis MICRO']);
+  else clickSound(), on || sound(300, 120, 0.15, 0.1, 'square');
+}
+micButton.addEventListener('click', toggleMic);
+// au lancement : le micro est déjà autorisé, on l'allume ; sinon on propose de l'activer
+voice.allowed().then(ok => { if (ok) voice.start(); else voice.onChange(); });
+for (const type of ['pointerdown', 'keydown']) addEventListener(type, () => voice.resume());
 const aimDot = document.getElementById('aim');
 function updateComputer(dt) {
   const aiming = !vr && !fight.ko && document.pointerLockElement === renderer.domElement;
@@ -400,6 +426,7 @@ function loop(now, frame) {
   display.update(dt);
   destruction.update(dt, player.head());
   updateComputer(dt);
+  voice.update();
   sky.position.copy(player.head());
   renderer.render(scene, camera);
 }
@@ -413,7 +440,9 @@ button.addEventListener('click', async () => {
     const session = await navigator.xr.requestSession('immersive-vr', { requiredFeatures: ['local-floor'], optionalFeatures: ['hand-tracking'] });
     session.addEventListener('end', () => { vr = false; button.hidden = false; resize(); respawn(); });
     await renderer.xr.setSession(session);
-    vrReady = false; vr = true; button.hidden = true;
+    vrReady = false; vr = true; button.hidden = true; micButton.hidden = true;
+    voice.resume();
+    if (!voice.stream) display.say(['CHAT VOCAL DÉSACTIVÉ', 'Appuie sur la touche MICRO du PC pour l’activer']);
     if (session.supportedFrameRates?.includes?.(90)) session.updateTargetFrameRate(90).catch(() => {});
   } catch (error) {
     button.textContent = `VR impossible : ${error.message}`;
@@ -425,4 +454,4 @@ async function checkVR() {
 checkVR();
 navigator.xr?.addEventListener?.('devicechange', checkVR);
 
-window.turbo = { player, physics, keys, look, readDesktop, simulate, respawn, scene, renderer, handPose, headRot, poseGorilla, players, fight, cars, display, destruction, power, effects, showFlash, tk, trees, loop, computer, camera, get gorilla() { return gorilla; } }; // pour le débogage
+window.turbo = { player, physics, keys, look, readDesktop, simulate, respawn, scene, renderer, handPose, headRot, poseGorilla, players, fight, cars, display, destruction, power, effects, showFlash, tk, trees, voice, listener, loop, computer, camera, get gorilla() { return gorilla; } }; // pour le débogage

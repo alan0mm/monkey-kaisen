@@ -15,9 +15,9 @@ const index = (x, n) => Number.isInteger(x) && x >= 0 && x < n;
 const isId = x => typeof x === 'string' && x.length < 100;
 const validKO = m => m.k === undefined ? m.b === undefined
   : numbers(m.b, 4, 1.01) && Array.isArray(m.k) && (m.k.length === 3 || (m.k.length === 4 && m.k[3] === 1)) && isId(m.k[0]) && index(m.k[1], 2) && index(m.k[2], 5);
-// { s: [coups reçus, vies], c: l'heure de l'hôte, e: le personnage équipé } : facultatifs
+// { s: [coups reçus, vies], c: l'heure de l'hôte, e: le personnage équipé, v: le micro est allumé } : facultatifs
 const validExtra = m => (m.s === undefined || (Array.isArray(m.s) && m.s.length === 2 && m.s.every(x => index(x, 20))))
-  && (m.e === undefined || index(m.e, 4)) && (m.c === undefined || (Number.isFinite(m.c) && Math.abs(m.c) < 1e11));
+  && (m.e === undefined || index(m.e, 4)) && (m.v === undefined || m.v === 1) && (m.c === undefined || (Number.isFinite(m.c) && Math.abs(m.c) < 1e11));
 const validPose = m => validKO(m) && validExtra(m) && numbers(m.h, 3, LIMIT) && numbers(m.q, 4, 1.01) && Array.isArray(m.m) && m.m.length === 2
   && m.m.every(x => Array.isArray(x) && numbers(x[0], 3, LIMIT) && numbers(x[1], 4, 1.01) && numbers(x[2], 3, 1));
 
@@ -108,6 +108,7 @@ export class Players {
     this.pose = { h: round(head), q: round(headQuat), m: hands.map(h => [round(h.position), round(h.quaternion), h.curl.map(c => Math.round(c * 100) / 100)]) };
     if (score) this.pose.s = score;
     if (character) this.pose.e = character;
+    if (this.mic) this.pose.v = 1;
     if (ko) Object.assign(this.pose, { b: round(bodyQuat), k: ko });
     if (now() - this.sent >= SEND_EVERY) this.send();
     const k = 1 - Math.exp(-18 * dt);

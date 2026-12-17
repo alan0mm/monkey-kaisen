@@ -12,7 +12,7 @@ const CODE_MAX = 6, AIM_RANGE = 3;
 export class Computer {
   // onEnter(code), onQuit() ; onOption(label) : le message à afficher, ou rien si l'option n'existe pas ; onKey(main) : une touche vient d'être enfoncée
   constructor(scene, physics, { onEnter, onQuit, onKey, onOption }) {
-    Object.assign(this, { onEnter, onQuit, onKey, onOption, code: '', keys: [], message: '', status: { text: 'HORS LIGNE', color: '#9aa7b4', room: null, players: 0 } });
+    Object.assign(this, { onEnter, onQuit, onKey, onOption, mic: null, code: '', keys: [], message: '', status: { text: 'HORS LIGNE', color: '#9aa7b4', room: null, players: 0 } });
     this.root = new THREE.Group();
     this.root.position.copy(POS);
     this.root.rotation.y = YAW;
@@ -193,6 +193,12 @@ export class Computer {
       write(players > 1 ? `${players} joueurs ensemble` : 'Tu es seul : donne ce code à un ami', 486, 32, '#b9b4cc', 500);
     } else write('Le même code = le même serveur', 446, 32, '#b9b4cc', 500);
     write('DELETE : effacer     QUIT : quitter la salle     OPTION 1 : Yuji     OPTION 2 : Mob', 542, 26, '#857fa0', 500);
+    if (this.mic) { // l'état du micro, en haut à droite
+      g.textAlign = 'right'; g.fillStyle = this.mic.color; g.font = '700 24px system-ui, sans-serif';
+      g.fillText(this.mic.text, 1004, 36);
+    }
     this.texture.needsUpdate = true;
   }
+
+  setMic(mic) { this.mic = mic; this.draw(); }
 }
