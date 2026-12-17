@@ -1,7 +1,7 @@
 // Ce qui s'affiche dans le monde : les vies de chaque joueur (tout le monde les voit), la barre de K.O. (seulement
 // pour les joueurs que j'ai tapés), mes vies, les impacts, le message de mort.
 import * as THREE from 'three';
-import { HITS_TO_KO, LIVES } from './bagarre.js?v=8';
+import { HITS_TO_KO, LIVES } from './bagarre.js?v=9';
 
 // une petite image toujours tournée vers la caméra, redessinée seulement si « key » change
 class Panel {

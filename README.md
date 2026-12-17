@@ -28,12 +28,12 @@ Au PC, OPTION 1 ouvre le menu des personnages : les flèches ◀ ▶ pour choisi
 ## Personnage : Hakari
 
 - Les portes (attente 12 s, affichée au-dessus de la main gauche) : claquer des mains devant soi. Deux portes de train sortent du sol de chaque côté de l'adversaire visé et se referment sur lui : 2 coups s'il est encore entre elles. Au clavier : A.
-- La boule (attente 4 s, au-dessus de la main droite) : un coup sec du poignet droit lance une petite boule d'énergie : 1 coup. Au clavier : F.
+- La boule (attente 4 s, au-dessus de la main droite) : prendre une bille sur la hanche gauche ou droite (grip), puis un coup sec du poignet de cette main la lance, toujours à l'horizontale : 1 coup. Lâcher le grip sans lancer la remet. Au clavier : F.
 
 ## Personnage : Maki
 
 Plus rapide que les autres. Cheveux vert foncé en queue de cheval, lunettes.
-- Le sabre (attente 10 s, au-dessus de la main droite) : rangé sur une hanche. En VR, grip près de la hanche pour le prendre ; lâcher le grip le range sur la hanche la plus proche. Planter quelqu'un : 1 coup, jamais de K.O. Au clavier : G pour le sortir ou le ranger, clic pour planter.
+- Le sabre (attente 10 s, au-dessus de la main droite) : rangé sur une hanche. En VR, grip près de la hanche pour le prendre ; lâcher le grip le range sur la hanche la plus proche. Planter quelqu'un (un coup vers la pointe) : 1 coup, jamais de K.O. ; il reste collé au sabre là où il a été planté, sans pouvoir rien faire, pendant 10 s, jusqu'à ce que quelqu'un le tape (il est propulsé) ou que Maki range son sabre. Au clavier : G pour le sortir ou le ranger, clic pour planter.
 - La téléportation (attente 5 s, au-dessus de la main gauche) : A, puis un coup de poing fermé dans le vide. On part là où on regarde ; joueurs, voitures et arbres sur le chemin sont frappés et poussés. Au clavier : A.
 
 ## Chat vocal

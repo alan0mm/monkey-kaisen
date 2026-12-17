@@ -1,7 +1,8 @@
 // Le personnage « Maki » : plus rapide que les autres, un sabre et une téléportation.
 // - Le sabre : rangé sur la hanche gauche ou droite. En VR on le prend avec le grip près de la hanche, on le range
-//   en lâchant le grip (il va sur la hanche la plus proche). Planter quelqu'un avec la lame : 1 coup, jamais de K.O.,
-//   puis 10 s d'attente.
+//   en lâchant le grip (il va sur la hanche la plus proche). Planter quelqu'un (un coup vers la pointe, avec le bout de
+//   la lame) : 1 coup, jamais de K.O. ; il reste collé au sabre, sans pouvoir rien faire, 10 s ou jusqu'à ce qu'on le tape.
+//   Puis 10 s d'attente.
 // - La téléportation : A, puis un coup de poing dans le vide (poing fermé). On part là où on regarde, et tout ce qui
 //   est sur le chemin est frappé et poussé : joueurs, voitures, arbres.
 import * as THREE from 'three';
@@ -11,12 +12,17 @@ export const STAB_COOLDOWN = 10;  // attente entre deux coups de sabre (s)
 export const DASH_COOLDOWN = 5;   // attente entre deux téléportations (s)
 const DASH = 9, DASH_HIT = 1.3, DASH_PUSH = 9, ARMED = 0.6, DASH_PUNCH = 2.2; // distance, largeur du passage, poussée ; A reste prêt ce temps ; vitesse du coup (m/s)
 const STAB_SPEED = 2.2, STAB_RADIUS = 0.27, DRAW_REACH = 0.32;
+const THRUST = 0.6;    // le coup doit aller vers la pointe : 1 tout droit, 0 de côté
+const POINT_PART = 0.5; // seule la moitié de la lame côté pointe plante
 const BLADE = 0.85, GUARD = 0.07, GRIP = 0.2; // la lame, puis la garde et la poignée, dans le repère du sabre (lame vers -Z)
 const LINE_TIME = 0.35, MAX_LINES = 8;
 
 const V = (x, y, z) => new THREE.Vector3(x, y, z);
 const now = () => performance.now() / 1000;
 const round = v => v.toArray().map(x => Math.round(x * 100) / 100);
+
+// un point de la lame, à s mètres de la main (pose : { p, q } du sabre)
+export function bladePoint(pose, s) { return pose.p.clone().addScaledVector(V(0, 0, -1).applyQuaternion(pose.q), s); }
 
 // où pend le sabre rangé : side -1 hanche gauche, 1 hanche droite. La lame part vers l'arrière et le bas.
 export function hipPose(gorilla, head, headQuat, side) {
@@ -49,7 +55,7 @@ export class Maki {
 
   // VR : le grip se ferme près de la hanche où est le sabre
   draw(hand, at) {
-    if (!this.equipped || this.inHand >= 0 || this.fight.ko) return false;
+    if (!this.equipped || this.inHand >= 0 || this.fight.stuck) return false;
     const hip = this.hips()?.[this.place];
     if (!hip) return false;
     const handle = hip.p.clone().addScaledVector(V(0, 0, 1).applyQuaternion(hip.q), 0.08);
@@ -71,7 +77,7 @@ export class Maki {
 
   // au clavier : G sort le sabre dans la main droite ou le range sur la hanche droite
   toggleHand() {
-    if (!this.equipped || this.fight.ko) return;
+    if (!this.equipped || this.fight.stuck) return;
     if (this.inHand >= 0) { this.place = 1; this.onDraw?.(true); } else { this.place = 3; this.lastTip = null; this.onDraw?.(false); }
   }
 
@@ -81,7 +87,7 @@ export class Maki {
 
   // la téléportation : eyes, dir (le regard)
   dash(eyes, dir) {
-    if (!this.equipped || this.dashWait || this.fight.ko) return false;
+    if (!this.equipped || this.dashWait || this.fight.stuck) return false;
     const d = dir.clone().normalize(), wall = this.physics.rayCast(eyes, d, DASH);
     const length = wall ? Math.max(0, wall.distance - 0.45) : DASH;
     if (length < 0.8) return false;
@@ -136,6 +142,21 @@ export class Maki {
     else if (m.k === 2) this.streak(V(...m.p), V(...m.q));
   }
 
+  // le sabre d'un joueur (moi compris), s'il l'a en main ; null sinon
+  swordOf(id) {
+    if (id === this.players.net.myId) return this.inHand >= 0 ? { p: this.mine.position.clone(), q: this.mine.quaternion.clone() } : null;
+    const o = this.players.others.get(id);
+    if (!o?.gorilla || o.target.e !== 5 || o.target.k || (o.target.w ?? 1) < 2) return null;
+    const pose = this.poseOf(o.target.w, o.gorilla, o.head, o.quat, o.hands);
+    return pose && { p: pose.p.clone(), q: pose.q.clone() };
+  }
+
+  // où doit être la tête d'un joueur planté : pin = [par qui, où sur la lame, écart de la tête]
+  glue([by, s, x, y, z]) {
+    const sword = this.swordOf(by);
+    return sword ? bladePoint(sword, s).add(V(x, y, z)) : null;
+  }
+
   reset() { this.lines = []; this.stabReady = this.dashReady = this.armedUntil = 0; this.place = 1; }
 
   // le sabre en monde : place (0..3), et la pose du singe (head, headQuat, hands)
@@ -150,7 +171,7 @@ export class Maki {
     const pose = this.equipped ? this.poseOf(this.place, me.gorilla, me.head, me.headQuat, me.hands) : null;
     this.mine.visible = !!pose;
     if (pose) { this.mine.position.copy(pose.p); this.mine.quaternion.copy(pose.q); }
-    if (pose && this.inHand >= 0 && !this.fight.ko) this.stab(dt, pose, me.head); else this.lastTip = null;
+    if (pose && this.inHand >= 0 && !this.fight.stuck) this.stab(dt, pose, me.head); else this.lastTip = null;
     this.lastHead = me.head.clone();
 
     // les sabres des autres joueurs qui ont Maki
@@ -170,25 +191,26 @@ export class Maki {
     this.effects.draw(this.lines);
   }
 
-  // la lame bouge vite et traverse quelqu'un : un coup, sans K.O.
+  // un coup vers la pointe, et le bout de la lame entre dans quelqu'un : planté
   stab(dt, pose, head) {
     const forward = V(0, 0, -1).applyQuaternion(pose.q), guard = pose.p.clone().addScaledVector(forward, GUARD), tip = guard.clone().addScaledVector(forward, BLADE);
     const last = this.lastTip;
     this.lastTip = tip.clone();
     if (!last || this.stabWait || !this.lastHead) return;
     const move = tip.clone().sub(last).sub(head.clone().sub(this.lastHead));
-    if (move.length() / dt < STAB_SPEED || move.length() > 1) return;
+    if (move.dot(forward) / dt < STAB_SPEED || move.length() > 1 || move.clone().normalize().dot(forward) < THRUST) return;
     const p = V(0, 0, 0), near = V(0, 0, 0);
     for (const [id, o] of this.players.others) {
       if (!o.gorilla || o.target.k) continue;
       const body = new THREE.Line3(o.head, o.head.clone().add(V(0, -0.6, 0)));
       for (let s = 0; s <= 6; s++) {
-        p.lerpVectors(guard, tip, s / 6);
+        const along = GUARD + BLADE * (POINT_PART + (1 - POINT_PART) * s / 6);
+        p.copy(pose.p).addScaledVector(forward, along);
         body.closestPointToPoint(p, true, near);
         if (p.distanceTo(near) > STAB_RADIUS) continue;
         this.stabReady = now() + STAB_COOLDOWN;
-        const push = move.clone().divideScalar(dt).clampLength(0, 4);
-        this.players.net.send({ t: 'mk', k: 0, to: id, d: round(push), p: round(p) });
+        const push = forward.clone().clampLength(0, 1);
+        this.players.net.send({ t: 'mk', k: 0, to: id, d: round(push), p: round(p), s: Math.round(along * 100) / 100, o: round(o.head.clone().sub(p).clampLength(0, 0.9)) });
         this.fight.seen.set(id, now());
         this.slash(p);
         this.onStab?.();

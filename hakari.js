@@ -1,7 +1,8 @@
 // Le personnage « Hakari » : deux attaques, chacune avec son attente.
 // - Les portes (main gauche) : on claque des mains devant soi ; deux portes de train couchées à plat apparaissent
 //   à la hauteur de la taille de l'adversaire visé, de chaque côté, et se referment sur lui (2 coups).
-// - La boule (main droite) : un coup sec du poignet lance une étoile blanche qui laisse des étincelles (1 coup).
+// - La boule : on prend une bille sur une hanche (grip), puis un coup sec du poignet de cette main lance une étoile
+//   blanche qui laisse des étincelles (1 coup). Elle part toujours à l'horizontale.
 // Celui qui lance annonce tout aux autres ; celui qui est visé vérifie lui-même s'il est pris dans les portes.
 import * as THREE from 'three';
 
@@ -12,7 +13,8 @@ export const DOOR_HITS = 2;        // les portes comptent pour autant de coups
 export const DOOR_CATCH = 0.85;    // pris entre les portes : à moins de ça du milieu (m)
 const DOOR_RANGE = 14, DOOR_CONE = 0.5, DOOR_AHEAD = 3.5; // portée, cône de visée (rad), sans cible : devant soi (m)
 const DOOR_LIFE = 1.35, W = 0.8, D = 0.95, T = 0.06, OPEN = 0.7, WAIST = 0.62; // une porte : largeur, profondeur, épaisseur ; ouverture en plus ; hauteur au-dessus du sol (m)
-const BALL_SPEED = 20, BALL_LIFE = 1.6, BALL_GRAVITY = 2, BALL_HIT = 0.32, BALL_ASSIST = 0.22, BALL_PUSH = 5;
+const HIP_REACH = 0.3; // la main doit être à moins de ça de la hanche pour prendre une bille (m)
+const BALL_SPEED = 20, BALL_LIFE = 1.6, BALL_GRAVITY = 0, BALL_HIT = 0.32, BALL_ASSIST = 0.22, BALL_PUSH = 5;
 const TRAIL_EVERY = 0.025, SWIRL_TIME = 0.55, MAX_BALLS = 12, MAX_DOORS = 8, MAX_SPARKS = 260, MAX_SWIRLS = 4;
 
 const V = (x, y, z) => new THREE.Vector3(x, y, z);
@@ -24,11 +26,11 @@ const randomDir = () => V(rnd(-1, 1), rnd(-1, 1), rnd(-1, 1)).normalize();
 export class Hakari {
   // onCast(type) : 'doors' ou 'ball' vient de partir ; onSlam(endroit) : des portes claquent ; onBurst(endroit) : une boule éclate
   constructor({ scene, physics, players, fight, onCast, onSlam, onBurst }) {
-    Object.assign(this, { physics, players, fight, onCast, onSlam, onBurst, equipped: false, doorsReady: 0, ballReady: 0, balls: [], doors: [], sparks: [], swirls: [] });
+    Object.assign(this, { physics, players, fight, onCast, onSlam, onBurst, equipped: false, doorsReady: 0, ballReady: 0, marble: -1, me: null, balls: [], doors: [], sparks: [], swirls: [] });
     this.effects = new HakariEffects(scene);
   }
 
-  toggle() { this.equipped = !this.equipped; return this.equipped; }
+  toggle() { this.equipped = !this.equipped; this.marble = -1; return this.equipped; }
   get doorWait() { return Math.max(0, this.doorsReady - now()); }
   get ballWait() { return Math.max(0, this.ballReady - now()); }
 
@@ -52,7 +54,7 @@ export class Hakari {
 
   // le clap : eyes, dir (le regard)
   castDoors(eyes, dir) {
-    if (!this.equipped || this.doorWait || this.fight.ko) return false;
+    if (!this.equipped || this.doorWait || this.fight.stuck) return false;
     const flat = dir.clone().setY(0);
     if (flat.lengthSq() < 1e-4) flat.set(0, 0, -1);
     flat.normalize();
@@ -67,11 +69,31 @@ export class Hakari {
     return true;
   }
 
-  // le coup de poignet : from (la main), dir
+  // VR : le grip se ferme près d'une hanche : une bille dans la main. hips : les deux hanches, en monde
+  takeMarble(hand, at, hips) {
+    if (!this.equipped || this.ballWait || this.fight.stuck || this.marble >= 0) return false;
+    if (!hips?.some(p => p.distanceTo(at) < HIP_REACH)) return false;
+    this.marble = hand;
+    this.onCast?.('marble');
+    return true;
+  }
+  // VR : le grip s'ouvre sans lancer : la bille repart
+  dropMarble(hand) {
+    if (this.marble !== hand) return false;
+    this.marble = -1;
+    return true;
+  }
+
+  // le coup de poignet : from (la main), dir ; toujours à l'horizontale
   castBall(from, dir) {
-    if (!this.equipped || this.ballWait || this.fight.ko) return false;
-    const aim = this.target(from, dir, 40, BALL_ASSIST);
-    const heading = aim ? aim.o.head.clone().add(V(0, -0.2, 0)).sub(from).normalize() : dir.clone().normalize();
+    if (!this.equipped || this.ballWait || this.fight.stuck) return false;
+    const flat = dir.clone().setY(0);
+    if (flat.lengthSq() < 1e-4) return false;
+    const aim = this.target(from, flat.normalize(), 40, BALL_ASSIST);
+    const heading = aim ? aim.o.head.clone().setY(from.y).sub(from) : flat.clone();
+    if (heading.lengthSq() < 1e-4) heading.copy(flat);
+    heading.normalize();
+    this.marble = -1;
     this.ballReady = now() + BALL_COOLDOWN;
     const velocity = heading.multiplyScalar(BALL_SPEED);
     this.players.net.send({ t: 'hk', k: 0, p: round(from), d: round(velocity) });
@@ -114,9 +136,12 @@ export class Hakari {
     } else if (m.k === 2) this.addDoors(V(...m.p), m.a);
   }
 
-  reset() { this.balls = []; this.doors = []; this.sparks = []; this.swirls = []; this.doorsReady = this.ballReady = 0; }
+  reset() { this.marble = -1; this.balls = []; this.doors = []; this.sparks = []; this.swirls = []; this.doorsReady = this.ballReady = 0; }
 
-  update(dt) {
+  // me = { hands } : pour dessiner la bille dans ma main
+  update(dt, me) {
+    this.me = me;
+    if (this.fight.stuck) this.marble = -1;
     this.balls = this.balls.filter(b => {
       b.age += dt;
       if (b.age > BALL_LIFE) { this.burst(b.p); return false; }
@@ -141,7 +166,8 @@ export class Hakari {
     this.doors = this.doors.filter(d => d.age < DOOR_LIFE);
     this.sparks = this.sparks.filter(s => { s.age += dt; s.p.addScaledVector(s.v, dt); s.v.multiplyScalar(Math.exp(-4 * dt)); return s.age < s.life; });
     this.swirls = this.swirls.filter(s => (s.age += dt) < SWIRL_TIME);
-    this.effects.draw(this.balls, this.doors, this.sparks, this.swirls);
+    const marble = this.marble >= 0 && me ? [{ p: me.hands[this.marble].position, age: 0, small: true }] : [];
+    this.effects.draw(this.balls.concat(marble), this.doors, this.sparks, this.swirls);
   }
 
   // ma boule touche-t-elle quelqu'un ? (tout le trajet de cette image, contre la ligne tête-bassin)
@@ -286,7 +312,7 @@ class HakariEffects {
     const { at, look } = this.stars.geometry.attributes, time = now();
     n = 0;
     const put = (x, size, glow) => { at.setXYZ(n, x.x, x.y, x.z); look.setXY(n++, size, glow); };
-    for (const b of balls) { put(b.p, 0.95 + 0.15 * Math.sin(time * 40 + b.age * 7), 1); put(b.p, 0.38, 1); }
+    for (const b of balls) { const k = b.small ? 0.3 : 1; put(b.p, (0.95 + 0.15 * Math.sin(time * 40 + b.age * 7)) * k, 1); put(b.p, 0.38 * k, 1); }
     for (const k of sparks) {
       if (n >= at.count) break;
       const left = 1 - k.age / k.life;

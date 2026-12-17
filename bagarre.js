@@ -3,7 +3,8 @@
 import * as THREE from 'three';
 import { Ragdoll, grabPoints } from './ragdoll.js?v=4';
 import { FLASH_HITS, isBehind } from './pouvoir.js?v=1';
-import { CLOSE_AT, DOOR_HITS, DOOR_CATCH } from './hakari.js?v=1';
+import { CLOSE_AT, DOOR_HITS, DOOR_CATCH } from './hakari.js?v=2';
+import { bladePoint } from './maki.js?v=2';
 
 export const HITS_TO_KO = 5;  // nombre de coups avant de tomber
 export const LIVES = 5;       // nombre de K.O. avant de mourir
@@ -17,6 +18,7 @@ const PUNCH_SPEED = 1.8;      // vitesse minimale de la main, par rapport à son
 const HIT_RADIUS = 0.25, COOLDOWN = 0.35, BODY_LENGTH = 0.4;
 const REACH = 4;              // au-delà, un coup ou une prise reçus ne comptent pas (m, avec de la marge pour le réseau)
 const WALL_REACH = 0.9, WALL_PUNCH = 2.5, CRASH_EVERY = 0.5; // un coup casse le mur juste derrière (m), s'il est assez fort (m/s) ; délai entre deux trous (s)
+const PIN_TIME = 10;          // planté par le sabre de Maki : collé à la lame ce temps, sauf si on le tape (s)
 const MAX_THROW = 12, THROW_BOOST = 2; // un lancer en VR va deux fois plus vite que la main
 
 const V = (x, y, z) => new THREE.Vector3(x, y, z);
@@ -33,6 +35,8 @@ export class Fight {
   }
 
   get ko() { return !!this.ragdoll; }
+  // K.O. ou planté : je ne peux rien faire
+  get stuck() { return !!this.ragdoll || !!this.pinned; }
 
   // la barre de K.O. d'un joueur : seulement pour celui qui l'a tapé, encore un moment après son dernier coup
   canSeeBar(id) {
@@ -41,7 +45,7 @@ export class Fight {
   }
 
   // nouvelle salle : on repart à neuf
-  reset() { this.lives = LIVES; this.hits = 0; this.seen.clear(); }
+  reset() { this.lives = LIVES; this.hits = 0; this.pinned = null; this.seen.clear(); }
 
   loseLife() {
     this.lives = Math.max(0, this.lives - 1);
@@ -72,7 +76,7 @@ export class Fight {
     }
     else if (m.t === 'mk' && other.target.e === 5) {
       const far = V(...other.target.h).distanceTo(this.player.head());
-      if (m.k === 0 && far < REACH) this.hurt(m.from, V(...m.d).clampLength(0, 4), false, 1, true); // le sabre : jamais de K.O.
+      if (m.k === 0 && far < REACH) this.stabbed(m); // le sabre : planté, jamais de K.O.
       else if (m.k === 1 && far < 16) this.hurt(m.from, V(...m.d).clampLength(0, 10));   // poussé par la téléportation
     }
     else if (m.t === 'grab' && close && this.ragdoll && !other.target.k && (!this.holder || this.holder.id === m.from)) {
@@ -88,6 +92,42 @@ export class Fight {
     this.onCrash?.(crash);
   }
 
+  // planté par le sabre : un coup (jamais de K.O.), puis collé à la lame
+  stabbed(m) {
+    if (this.ragdoll || this.pinned || now() < this.safeUntil) return;
+    const before = this.lastHit;
+    this.hurt(m.from, V(0, 0, 0), false, 1, true);
+    if (this.lastHit === before) return; // pas compté
+    this.release(0); this.release(1);
+    this.pinned = { by: m.from, s: m.s, offset: V(...m.o), until: now() + PIN_TIME };
+  }
+
+  // libéré du sabre ; true si j'étais planté
+  unpin() {
+    if (!this.pinned) return false;
+    this.pinned = null;
+    this.player.initializeValues();
+    return true;
+  }
+
+  // --- Pendant que je suis planté : remplace player.step. Ma tête suit la lame, mes mains pendent. ---
+  stepPinned(dt) {
+    const pin = this.pinned, sword = this.swordOf?.(pin.by);
+    if (!sword || now() > pin.until) { this.unpin(); this.player.step(dt); return; } // le temps est passé, ou le sabre est rangé
+    const { player } = this, head = bladePoint(sword, pin.s).add(pin.offset), yaw = new THREE.Quaternion().setFromAxisAngle(V(0, 1, 0), player.yaw);
+    player.origin.add(head.clone().sub(player.head()));
+    player.velocity.set(0, 0, 0);
+    player.lastHead = player.head();
+    player.lastPosition = player.origin.clone();
+    player.hands.forEach((h, i) => { h.last.copy(head).add(V(i ? 0.2 : -0.2, -0.72, -0.05).applyQuaternion(yaw)); h.touching = h.wasTouching = false; });
+  }
+
+  // envoyé avec ma pose quand je suis planté : [par qui, où sur la lame, écart de la tête]
+  pinState() {
+    const p = this.pinned;
+    return p ? [p.by, p.s, ...p.offset.toArray().map(x => Math.round(x * 100) / 100)] : undefined;
+  }
+
   // écrasé par une voiture ou un arbre lancé : deux coups d'un coup
   crushed(velocity) { this.hurt('voiture', velocity.setY(0).multiplyScalar(1.1).add(V(0, 3, 0)), false, 2); }
 
@@ -98,12 +138,14 @@ export class Fight {
     const gorilla = this.gorilla();
     if (!gorilla) return;
     this.lastFrom.set(from, t);
+    const freed = this.unpin(); // planté et tapé : propulsé
     if (t - this.lastHit > FORGET_TIME) this.hits = 0;
     this.lastHit = t;
     this.hits += amount;
     if (noKO) this.hits = Math.min(this.hits, HITS_TO_KO - 1);
     if (this.hits < HITS_TO_KO) {
       this.player.velocity.addScaledVector(push, 0.4).add(V(0, 0.8, 0));
+      if (freed) this.player.velocity.addScaledVector(push, 1.2).add(V(0, 2, 0));
       this.onHurt?.(this.hits / HITS_TO_KO);
       // dos au mur : c'est le mur qui prend
       const wall = push.length() > WALL_PUNCH ? this.physics.rayCast(this.player.head(), push, flash ? WALL_REACH * 1.7 : WALL_REACH) : null;
@@ -182,7 +224,7 @@ export class Fight {
       const track = this.tracks[i], at = hand.last.clone(), from = track.last ?? at;
       track.last = at;
       const move = at.clone().sub(from);
-      if (this.ragdoll || move.length() > 1.2 || headMove.length() > 1.2) { track.velocity.set(0, 0, 0); track.recent = []; return; } // K.O. ou retour au départ
+      if (this.stuck || move.length() > 1.2 || headMove.length() > 1.2) { track.velocity.set(0, 0, 0); track.recent = []; return; } // K.O. ou retour au départ
       const swing = move.sub(headMove).divideScalar(dt); // la main par rapport à mon corps
       track.velocity.lerp(swing, 1 - Math.exp(-30 * dt));
       track.recent = track.recent.filter(r => t - r.t < 0.15).concat({ t, swing: track.velocity.clone(), body: headMove.clone().divideScalar(dt) });
@@ -227,7 +269,7 @@ export class Fight {
 
   // ramasse le K.O. le plus proche de « from » (la main en VR, les yeux au clavier)
   grab(hand, from, range) {
-    if (this.ragdoll || this.holding) return false;
+    if (this.stuck || this.holding) return false;
     let best = null;
     this.players.others.forEach((other, id) => {
       const { k } = other.target;

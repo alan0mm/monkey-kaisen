@@ -17,7 +17,9 @@ const validKO = m => m.k === undefined ? m.b === undefined
   : numbers(m.b, 4, 1.01) && Array.isArray(m.k) && (m.k.length === 3 || (m.k.length === 4 && m.k[3] === 1)) && isId(m.k[0]) && index(m.k[1], 2) && index(m.k[2], 5);
 // { s: [coups reçus, vies], c: l'heure de l'hôte, e: le personnage équipé, v: le micro est allumé } : facultatifs
 const validExtra = m => (m.s === undefined || (Array.isArray(m.s) && m.s.length === 2 && m.s.every(x => index(x, 20))))
-  && (m.e === undefined || index(m.e, 6) && (m.w === undefined || index(m.w, 4))) && (m.v === undefined || m.v === 1) && (m.c === undefined || (Number.isFinite(m.c) && Math.abs(m.c) < 1e11));
+  && (m.e === undefined || index(m.e, 6) && (m.w === undefined || index(m.w, 4))) && (m.v === undefined || m.v === 1) && (m.c === undefined || (Number.isFinite(m.c) && Math.abs(m.c) < 1e11))
+  && (m.j === undefined || (Array.isArray(m.j) && m.j.length === 5 && isId(m.j[0]) && Number.isFinite(m.j[1]) && m.j[1] >= 0 && m.j[1] <= 1.2 && numbers(m.j.slice(2), 3, 1)));
+// j : planté par le sabre de Maki [par qui, où sur la lame, écart de la tête]
 const validPose = m => validKO(m) && validExtra(m) && numbers(m.h, 3, LIMIT) && numbers(m.q, 4, 1.01) && Array.isArray(m.m) && m.m.length === 2
   && m.m.every(x => Array.isArray(x) && numbers(x[0], 3, LIMIT) && numbers(x[1], 4, 1.01) && numbers(x[2], 3, 1));
 
@@ -31,9 +33,9 @@ const validTk = m => m.t === 'tk' && index(m.o, 64) && numbers(m.p, 3, LIMIT) &&
 // Hakari : 0 une boule part (p, d), 1 elle touche quelqu'un (to, d, p), 2 des portes (p, a, et to s'il y a une cible)
 const validHk = m => m.t === 'hk' && index(m.k, 3) && numbers(m.p, 3, LIMIT) && (m.to === undefined || isId(m.to))
   && (m.k === 2 ? Number.isFinite(m.a) && Math.abs(m.a) < 7 : numbers(m.d, 3, 30)) && (m.k !== 1 || isId(m.to));
-// Maki : 0 coup de sabre (to, d, p), 1 frappé par la téléportation (to, d), 2 le trait de la téléportation (p, q)
+// Maki : 0 coup de sabre (to, d, p ; s, o : où sur la lame, écart de la tête), 1 frappé par la téléportation (to, d), 2 le trait de la téléportation (p, q)
 const validMk = m => m.t === 'mk' && index(m.k, 3) && (m.k === 2 ? numbers(m.p, 3, LIMIT) && numbers(m.q, 3, LIMIT)
-  : isId(m.to) && numbers(m.d, 3, 20) && (m.k !== 0 || numbers(m.p, 3, LIMIT)));
+  : isId(m.to) && numbers(m.d, 3, 20) && (m.k !== 0 || (numbers(m.p, 3, LIMIT) && numbers(m.o, 3, 1) && Number.isFinite(m.s) && m.s >= 0 && m.s <= 1.2)));
 const validHoles = m => m.t === 'holes' && Array.isArray(m.h) && m.h.length <= 100;
 const BOOM_EVERY = 300; // un joueur ne peut pas casser plus vite que ça (ms)
 
@@ -118,6 +120,7 @@ export class Players {
     if (character) this.pose.e = character;
     if (this.mic) this.pose.v = 1;
     if (this.weapon !== undefined) this.pose.w = this.weapon;
+    if (this.pin) this.pose.j = this.pin;
     if (ko) Object.assign(this.pose, { b: round(bodyQuat), k: ko });
     if (now() - this.sent >= SEND_EVERY) this.send();
     const k = 1 - Math.exp(-18 * dt);
@@ -148,6 +151,9 @@ export class Players {
         const [by, hand, point] = o.shift, holder = by === this.net.myId ? hands : this.others.get(by)?.hands;
         const move = holder?.[hand].position.clone().sub(grabPoints(o.head, o.quat, o.body, o.hands, o.gorilla.neckToEyes)[point]);
         if (move && move.length() < 5) [o.head, o.hands[0].position, o.hands[1].position].forEach(p => p.add(move));
+      } else if (o.target.j) { // planté : collé à la lame, sans le retard du réseau
+        const move = this.glue?.(o.target.j)?.sub(o.head);
+        if (move && move.length() < 3) [o.head, o.hands[0].position, o.hands[1].position].forEach(p => p.add(move));
       }
       o.gorilla.wear([0, 1, 2, 2, 3, 4][o.target.e ?? 0] ?? 0);
       o.gorilla.pose(o.head, o.quat, o.hands, o.down ? o.body : null);
