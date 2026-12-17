@@ -21,6 +21,15 @@ Jeu WebXR dans une ville, pour tester la locomotion de [GorillaLocomotion](https
 
 Sur la place, à droite du départ, il y a un PC. Tape un code (6 lettres ou chiffres au maximum) puis ENTRÉE : tous ceux qui tapent le même code se retrouvent dans le même serveur (8 joueurs au maximum). DELETE efface, QUIT quitte la salle. En VR on tape avec le bout du doigt ; sur ordinateur on vise la touche et on clique.
 
+## Personnages
+
+Au PC, OPTION 1 ouvre le menu des personnages : les flèches ◀ ▶ pour choisir (Mob, Yuji, Hakari), ENTRÉE pour l'équiper ou l'enlever. Un seul à la fois.
+
+## Personnage : Hakari
+
+- Les portes (attente 12 s, affichée au-dessus de la main gauche) : claquer des mains devant soi. Deux portes de train sortent du sol de chaque côté de l'adversaire visé et se referment sur lui : 2 coups s'il est encore entre elles. Au clavier : A.
+- La boule (attente 4 s, au-dessus de la main droite) : un coup sec du poignet droit lance une petite boule d'énergie : 1 coup. Au clavier : F.
+
 ## Chat vocal
 
 On entend les autres joueurs de la salle depuis leur singe, plus fort de près. Au lancement, si le micro n'est pas encore autorisé, un bouton « Activer le chat vocal » apparaît (et un message en VR). La touche MICRO du PC allume le micro, puis le coupe ou le remet. Un haut-parleur vert s'affiche au-dessus de celui qui parle. On entend les autres même sans micro.
@@ -35,13 +44,13 @@ Sans nouveau coup pendant 30 secondes, le compteur revient à zéro. Réglages e
 
 ## Personnage : Yuji
 
-Touche OPTION 1 du PC pour l'équiper, encore une fois pour l'enlever. Cheveux roses, uniforme, capuche rouge, et de l'énergie bleue sur les poings en permanence.
+À choisir dans le menu OPTION 1 du PC. Cheveux roses, uniforme, capuche rouge, et de l'énergie bleue sur les poings en permanence.
 
 L'éclair noir : appuyer sur A pile au moment où le poing touche quelqu'un (0,3 s d'écart au maximum). Il compte pour 2 coups, projette l'adversaire et casse le mur derrière lui. Il faut ensuite attendre 10 s, sauf dans le dos : un coup de poing dans le dos enlève l'attente, et un éclair noir dans le dos n'en donne pas. Le compteur est au-dessus de la main droite. Réglages en haut de `pouvoir.js`.
 
 ## Personnage : Mob
 
-Touche OPTION 2 du PC pour l'équiper (un seul personnage à la fois). Cheveux noirs au bol, uniforme noir.
+À choisir dans le menu OPTION 1 du PC. Cheveux noirs au bol, uniforme noir.
 
 La télékinésie, une seule compétence avec 25 s d'attente, sur A :
 - visée sur un joueur, main poussée en avant : il est projeté (et casse le mur qu'il percute) ;
@@ -65,6 +74,7 @@ Un joueur qui percute un mur assez vite y laisse un vrai trou : lancé, porté e
 - `gorille.js` + `gorille.glb` : le singe, qui suit la tête et les mains
 - `pc.js` + `clavier.glb` : le PC de la place et son clavier
 - `voix.js` : le chat vocal
+- `hakari.js` : le personnage Hakari (portes et boule)
 - `joueurs.js` + `net.js` : le multijoueur avec [PeerJS](https://peerjs.com)
 - `bagarre.js` : coups, K.O., ramassage ; `ragdoll.js` : le corps tout mou
 - `telekinesie.js` : la télékinésie, les arbres qui bougent, les dégâts des voitures

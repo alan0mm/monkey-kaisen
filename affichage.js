@@ -1,9 +1,7 @@
 // Ce qui s'affiche dans le monde : les vies de chaque joueur (tout le monde les voit), la barre de K.O. (seulement
 // pour les joueurs que j'ai tapés), mes vies, les impacts, le message de mort.
 import * as THREE from 'three';
-import { FLASH_COOLDOWN } from './pouvoir.js?v=1';
-import { TK_COOLDOWN } from './telekinesie.js?v=1';
-import { HITS_TO_KO, LIVES } from './bagarre.js?v=6';
+import { HITS_TO_KO, LIVES } from './bagarre.js?v=7';
 
 // une petite image toujours tournée vers la caméra, redessinée seulement si « key » change
 class Panel {
@@ -43,7 +41,8 @@ export class Display {
   constructor(scene, camera, players, fight, onEvent) {
     Object.assign(this, { scene, players, fight, onEvent, bars: new Map(), bangs: [] });
     this.lives = new Panel(scene, 0.2, 0.045, 256);
-    this.power = new Panel(scene, 0.24, 0.07, 256);
+    this.power = [0, 1].map(() => new Panel(scene, 0.24, 0.07, 256)); // les attentes des pouvoirs, au-dessus de chaque main
+    this.hud = () => [null, null];
     this.death = new Panel(camera, 1.1, 0.4, 512, true);
     this.death.sprite.position.set(0, 0.05, -1.5);
     this.death.sprite.visible = this.lives.sprite.visible = false;
@@ -106,19 +105,22 @@ export class Display {
     this.lives.sprite.position.y += 0.13;
     this.lives.draw(fight.lives, (g, w, h) => hearts(g, fight.lives, w / 2, h / 2, 50));
 
-    // le pouvoir, au-dessus de ma main droite : prêt, ou combien de secondes à attendre
-    const yuji = fight.power.equipped, power = yuji ? fight.power : fight.tk ?? fight.power;
-    const wait = Math.ceil(power.wait), done = 1 - power.wait / (yuji ? FLASH_COOLDOWN : TK_COOLDOWN);
-    const [name, color, dark] = yuji ? ['ÉCLAIR', '#ff2436', '#7a1420'] : ['PSY', '#b05cff', '#4a1f7a'];
-    this.power.sprite.visible = power.equipped;
-    this.power.sprite.position.copy(fight.player.hands[1].last);
-    this.power.sprite.position.y += 0.2;
-    if (power.equipped) this.power.draw(`${name} ${Math.round(done * 40)}`, (g, w, h) => {
-      g.fillStyle = '#0b0910e0'; g.fillRect(0, 0, w, h);
-      g.lineWidth = 6; g.strokeStyle = color; g.strokeRect(3, 3, w - 6, h - 6);
-      g.fillStyle = wait ? dark : color; g.fillRect(12, h - 20, (w - 24) * done, 8);
-      g.fillStyle = '#ffffff'; g.font = '800 30px system-ui, sans-serif';
-      g.fillText(wait ? `${name} : ${wait} s` : `${name} : A`, w / 2, h * 0.42);
+    // les pouvoirs, au-dessus de chaque main : prêt (et comment le lancer), ou combien de secondes à attendre
+    this.hud().forEach((item, i) => {
+      const panel = this.power[i];
+      panel.sprite.visible = !!item;
+      if (!item) return;
+      panel.sprite.position.copy(fight.player.hands[i].last);
+      panel.sprite.position.y += 0.2;
+      const { name, color, dark, ready } = item, wait = Math.ceil(item.wait), done = 1 - item.wait / item.total;
+      panel.draw(`${name} ${ready} ${wait} ${Math.round(done * 40)}`, (g, w, h) => {
+        g.fillStyle = '#0b0910e0'; g.fillRect(0, 0, w, h);
+        g.lineWidth = 6; g.strokeStyle = color; g.strokeRect(3, 3, w - 6, h - 6);
+        g.fillStyle = wait ? dark : color; g.fillRect(12, h - 20, (w - 24) * done, 8);
+        const text = wait ? `${name} : ${wait} s` : `${name} : ${ready}`;
+        g.fillStyle = '#ffffff'; g.font = `800 ${text.length > 12 ? 25 : 30}px system-ui, sans-serif`;
+        g.fillText(text, w / 2, h * 0.42);
+      });
     });
 
     players.others.forEach((other, id) => {

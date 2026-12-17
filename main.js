@@ -1,14 +1,15 @@
 import * as THREE from 'three';
 import { GorillaPlayer } from './locomotion.js';
 import { buildWorld, SPAWN } from './world.js?v=8';
-import { Gorilla } from './gorille.js?v=8';
-import { Players } from './joueurs.js?v=8';
-import { Fight } from './bagarre.js?v=6';
-import { Display } from './affichage.js?v=6';
+import { Gorilla } from './gorille.js?v=9';
+import { Players } from './joueurs.js?v=9';
+import { Fight } from './bagarre.js?v=7';
+import { Display } from './affichage.js?v=7';
 import { Destruction } from './destruction.js?v=1';
-import { Computer } from './pc.js?v=4';
-import { Power, PowerEffects } from './pouvoir.js?v=1';
-import { Telekinesis } from './telekinesie.js?v=1';
+import { Computer } from './pc.js?v=5';
+import { Power, PowerEffects, FLASH_COOLDOWN } from './pouvoir.js?v=1';
+import { Telekinesis, TK_COOLDOWN } from './telekinesie.js?v=1';
+import { Hakari, DOOR_COOLDOWN, BALL_COOLDOWN } from './hakari.js?v=1';
 import { Voice } from './voix.js?v=1';
 
 const V = (x, y, z) => new THREE.Vector3(x, y, z);
@@ -78,15 +79,18 @@ function livePose() {
 // --- Multijoueur : le PC de la place, et les autres joueurs -----------------
 const players = new Players(scene, { makeGorilla: () => gorilla?.another() ?? null, onStatus: showStatus });
 const computer = new Computer(scene, physics, {
-  onEnter: code => { fight.reset(); destruction.setHoles([]); tk.reset(); players.join(code); },
+  onEnter: code => { fight.reset(); destruction.setHoles([]); tk.reset(); hakari.reset(); players.join(code); },
   onQuit: () => players.leave(),
   onOption: label => {
-    // un seul personnage à la fois
     if (label === 'MICRO') { toggleMic(); return voice.stream ? (voice.muted ? 'MICRO…' : 'MICRO COUPÉ') : 'AUTORISE LE MICRO…'; }
-    const [mine, other, name] = label === 'OPTION 1' ? [power, tk, 'YUJI'] : label === 'OPTION 2' ? [tk, power, 'MOB'] : [];
-    if (!mine) return null;
-    if (other.equipped) other.toggle();
-    if (mine.toggle()) { sound(90, 700, 0.5, 0.25, 'sawtooth'); return `${name} ÉQUIPÉ !`; }
+    return null;
+  },
+  // OPTION 1 ouvre le menu des personnages ; un seul à la fois
+  characters: () => roster.map(c => ({ ...c, on: c.who().equipped })),
+  onChoose: i => {
+    const { name, who } = roster[i], chosen = who(), on = !chosen.equipped;
+    roster.forEach(c => { if (c.who().equipped) c.who().toggle(); });
+    if (on) { chosen.toggle(); sound(90, 700, 0.5, 0.25, 'sawtooth'); return `${name} ÉQUIPÉ !`; }
     sound(500, 90, 0.35, 0.15, 'sawtooth');
     return `${name} ENLEVÉ`;
   },
@@ -220,6 +224,56 @@ const tk = new Telekinesis({
 });
 fight.tk = tk;
 players.onThing = m => tk.receive(m);
+// --- Le personnage « Hakari » : les portes (clap, main gauche) et la boule (coup de poignet, main droite) ---
+const hakari = new Hakari({
+  scene, physics, players, fight,
+  onCast: type => {
+    if (type === 'doors') { sound(160, 520, 0.18, 0.3, 'square'); buzz(0, 0.8, 120); buzz(1, 0.8, 120); }
+    else { sound(700, 1700, 0.14, 0.22, 'sine'); buzz(1, 0.6, 60); }
+  },
+  onSlam: where => { const near = 1 / (1 + where.distanceTo(player.head()) / 5); sound(150, 40, 0.3, 0.6 * near, 'square'); sound(1400, 380, 0.22, 0.25 * near, 'triangle'); },
+  onBurst: where => { const near = 1 / (1 + where.distanceTo(player.head()) / 5); sound(900, 200, 0.16, 0.25 * near, 'triangle'); },
+});
+players.onHakari = m => hakari.receive(m);
+const roster = [
+  { name: 'MOB', who: () => tk, color: '#b05cff', hair: '#1c1612', tall: 40, power: 'Télékinésie' },
+  { name: 'YUJI', who: () => power, color: '#ff2436', hair: '#ff8fa6', power: 'Éclair noir' },
+  { name: 'HAKARI', who: () => hakari, color: '#6dff8a', hair: '#e6dcc4', crest: true, power: 'Portes et boule' },
+];
+display.hud = () => {
+  const item = (name, wait, total, color, dark, ready) => ({ name, wait, total, color, dark, ready });
+  if (power.equipped) return [null, item('ÉCLAIR', power.wait, FLASH_COOLDOWN, '#ff2436', '#7a1420', 'A')];
+  if (tk.equipped) return [null, item('PSY', tk.wait, TK_COOLDOWN, '#b05cff', '#4a1f7a', 'A')];
+  if (hakari.equipped) return [item('PORTES', hakari.doorWait, DOOR_COOLDOWN, '#6dff8a', '#24602f', vr ? 'CLAP' : 'A'),
+    item('BOULE', hakari.ballWait, BALL_COOLDOWN, '#ffd43b', '#7a5d10', vr ? 'FLICK' : 'F')];
+  return [null, null];
+};
+function lookDir() { return V(0, 0, -1).applyQuaternion(new THREE.Quaternion().setFromAxisAngle(V(0, 1, 0), player.yaw).multiply(headRot)); }
+// en VR : un clap devant soi (mains qui se rejoignent vite) ; un coup sec du poignet droit (la main tourne très vite)
+// (vitesses mesurées sur les 60 dernières ms : un saut du suivi des manettes ne déclenche rien)
+const clap = { past: [], ready: true }, flick = { past: [], ready: true }, WINDOW = 0.06;
+function since(past, value, t) { // la valeur d'il y a WINDOW secondes, et le temps écoulé
+  past.push({ t, value });
+  while (past.length > 2 && t - past[1].t >= WINDOW) past.shift();
+  return past[0];
+}
+function hakariGestures(dt) {
+  if (!vr || !hakari.equipped || fight.ko) { clap.past = []; flick.past = []; return; }
+  const t = performance.now() / 1000, [left, right] = player.hands.map(h => h.last), gap = left.distanceTo(right), eyes = player.head(), look = lookDir();
+  const before = since(clap.past, gap, t), speed = t > before.t ? (before.value - gap) / (t - before.t) : 0;
+  if (gap > 0.3) clap.ready = true;
+  const middle = left.clone().add(right).multiplyScalar(0.5).sub(eyes), ahead = look.clone().setY(0).normalize();
+  const neutral = middle.y < -0.05 && middle.y > -0.9 && middle.dot(ahead) > 0.05 && !player.hands.some(h => h.touching);
+  if (clap.ready && gap < 0.17 && speed > 1.2 && neutral) { clap.ready = false; hakari.castDoors(eyes, look); }
+  const turn = handPose[1].rot.clone(), old = since(flick.past, turn, t), spin = t > old.t ? old.value.angleTo(turn) / (t - old.t) : 0;
+  if (spin < 4) flick.ready = true;
+  const hand = right.clone().sub(eyes);
+  if (flick.ready && spin > 11 && !player.hands[1].touching && hand.dot(ahead) > 0.05 && hand.y > -0.8) {
+    flick.ready = false;
+    const pointing = V(0, 0, -1).applyQuaternion(new THREE.Quaternion().setFromAxisAngle(V(0, 1, 0), player.yaw).multiply(turn));
+    hakari.castBall(right.clone().addScaledVector(look, 0.12), look.multiplyScalar(0.7).add(pointing.multiplyScalar(0.3)).normalize());
+  }
+}
 // --- Chat vocal : on entend les autres depuis leur singe ; touche MICRO du PC pour allumer ou couper ---
 const listener = new THREE.AudioListener();
 camera.add(listener);
@@ -294,7 +348,7 @@ function readXR(frame) {
     if (!gripped[i] && grip > 0.6) { gripped[i] = true; fight.grab(i, player.hands[i].last, 0.35); }
     else if (gripped[i] && grip < 0.4) { gripped[i] = false; fight.release(i); }
     const down = !!pad.buttons[4]?.pressed; // A ou X : retour au départ
-    if (down && !pressed[i] && vrReady && !fight.ko) { if (i === 1 && power.equipped) power.press(); else if (i === 1 && tk.equipped) tk.press(pulling()); else respawn(); } // avec un personnage, A lance son pouvoir
+    if (down && !pressed[i] && vrReady && !fight.ko) { if (i === 1 && power.equipped) power.press(); else if (i === 1 && tk.equipped) tk.press(pulling()); else if (!(i === 1 && hakari.equipped)) respawn(); } // avec un personnage, A lance son pouvoir
     if (!down && pressed[i] && i === 1) tk.letGo();
     pressed[i] = down;
     if (i === 1) {
@@ -316,7 +370,8 @@ addEventListener('keydown', e => {
   if (e.repeat) return;
   keys.add(e.code);
   if (e.code === 'KeyR' && !fight.ko) respawn();
-  if (e.code === 'KeyQ' && !fight.ko) { power.press(); tk.press(pulling()); } // la touche A d'un clavier français
+  if (e.code === 'KeyQ' && !fight.ko) { power.press(); tk.press(pulling()); hakari.castDoors(player.head(), lookDir()); } // la touche A d'un clavier français
+  if (e.code === 'KeyF' && !fight.ko) hakari.castBall(player.hands[1].last.clone().addScaledVector(lookDir(), 0.15), lookDir()); // Hakari : la boule
   if (e.code === 'KeyE') { // ramasser un joueur K.O., puis le lancer devant soi
     if (fight.holding) fight.release(1, camera.getWorldDirection(V(0, 0, 0)).multiplyScalar(7).add(V(0, 2.5, 0)));
     else fight.grab(1, player.head(), 1.8);
@@ -396,6 +451,7 @@ function simulate(dt) {
   const carrier = fight.ko ? null : cars.findCarrier(player);
   cars.update(players.time);
   tk.update(dt);
+  hakariGestures(dt);
   cars.carry(player, carrier);
   physics.focus(player.head());
   if (fight.ko) fight.stepKO(dt); else player.step(dt);
@@ -415,8 +471,9 @@ function loop(now, frame) {
   rig.rotation.y = player.yaw;
   handMeshes.forEach((mesh, i) => mesh.position.copy(player.hands[i].last));
   const [head, headQuat, hands, bodyQuat] = poseGorilla();
-  players.update(dt, head, headQuat, hands, bodyQuat, fight.state(), fight.score(), power.equipped ? 1 : tk.equipped ? (tk.active ? 3 : 2) : undefined);
-  gorilla?.wear(power.equipped ? 1 : tk.equipped ? 2 : 0);
+  players.update(dt, head, headQuat, hands, bodyQuat, fight.state(), fight.score(), power.equipped ? 1 : tk.equipped ? (tk.active ? 3 : 2) : hakari.equipped ? 4 : undefined);
+  gorilla?.wear(power.equipped ? 1 : tk.equipped ? 2 : hakari.equipped ? 3 : 0);
+  hakari.update(dt);
   const psy = tk.active && tk.equipped ? [player.hands[1].last] : [];
   players.others.forEach(o => { if (o.gorilla && o.target.e === 3) psy.push(o.hands[1].position); });
   tk.draw(dt, psy);
@@ -454,4 +511,4 @@ async function checkVR() {
 checkVR();
 navigator.xr?.addEventListener?.('devicechange', checkVR);
 
-window.turbo = { player, physics, keys, look, readDesktop, simulate, respawn, scene, renderer, handPose, headRot, poseGorilla, players, fight, cars, display, destruction, power, effects, showFlash, tk, trees, voice, listener, loop, computer, camera, get gorilla() { return gorilla; } }; // pour le débogage
+window.turbo = { player, physics, keys, look, readDesktop, simulate, respawn, scene, renderer, handPose, headRot, poseGorilla, players, fight, cars, display, destruction, power, effects, showFlash, tk, trees, hakari, voice, listener, loop, computer, camera, get gorilla() { return gorilla; } }; // pour le débogage

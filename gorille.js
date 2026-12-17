@@ -3,7 +3,7 @@
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { clone } from 'three/addons/utils/SkeletonUtils.js';
-import { makeCostume } from './costume.js?v=2';
+import { makeCostume } from './costume.js?v=3';
 
 const SCALE = 0.5;          // le modèle fait environ 2 m de haut : on le réduit de moitié
 const BODY_LEAN = 0.5;      // part de l'inclinaison de la tête reprise par le corps (0 = toujours droit, 1 = collé à la tête)
@@ -72,7 +72,7 @@ export class Gorilla {
     this.arms = SIDES.map(s => this.prepareArm(s));
   }
 
-  // la tenue du personnage : 0 rien, 1 Yuji, 2 Mob
+  // la tenue du personnage : 0 rien, 1 Yuji, 2 Mob, 3 Hakari
   wear(style) {
     if (style === this.dressed) return;
     this.dressed = style;

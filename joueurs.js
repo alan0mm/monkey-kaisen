@@ -17,7 +17,7 @@ const validKO = m => m.k === undefined ? m.b === undefined
   : numbers(m.b, 4, 1.01) && Array.isArray(m.k) && (m.k.length === 3 || (m.k.length === 4 && m.k[3] === 1)) && isId(m.k[0]) && index(m.k[1], 2) && index(m.k[2], 5);
 // { s: [coups reçus, vies], c: l'heure de l'hôte, e: le personnage équipé, v: le micro est allumé } : facultatifs
 const validExtra = m => (m.s === undefined || (Array.isArray(m.s) && m.s.length === 2 && m.s.every(x => index(x, 20))))
-  && (m.e === undefined || index(m.e, 4)) && (m.v === undefined || m.v === 1) && (m.c === undefined || (Number.isFinite(m.c) && Math.abs(m.c) < 1e11));
+  && (m.e === undefined || index(m.e, 5)) && (m.v === undefined || m.v === 1) && (m.c === undefined || (Number.isFinite(m.c) && Math.abs(m.c) < 1e11));
 const validPose = m => validKO(m) && validExtra(m) && numbers(m.h, 3, LIMIT) && numbers(m.q, 4, 1.01) && Array.isArray(m.m) && m.m.length === 2
   && m.m.every(x => Array.isArray(x) && numbers(x[0], 3, LIMIT) && numbers(x[1], 4, 1.01) && numbers(x[2], 3, 1));
 
@@ -28,6 +28,9 @@ const validEvent = m => isId(m.to) && (m.t === 'hit' ? numbers(m.d, 3, 10) && (m
 const validBoom = m => m.t === 'boom' && Destruction.valid(m);
 // la télékinésie : un objet (voiture, arbre) bouge ; s : 1 tenu, 2 lancé, 3 posé
 const validTk = m => m.t === 'tk' && index(m.o, 64) && numbers(m.p, 3, LIMIT) && numbers(m.q, 4, 1.01) && Number.isInteger(m.s) && m.s >= 1 && m.s <= 3;
+// Hakari : 0 une boule part (p, d), 1 elle touche quelqu'un (to, d, p), 2 des portes (p, a, et to s'il y a une cible)
+const validHk = m => m.t === 'hk' && index(m.k, 3) && numbers(m.p, 3, LIMIT) && (m.to === undefined || isId(m.to))
+  && (m.k === 2 ? Number.isFinite(m.a) && Math.abs(m.a) < 7 : numbers(m.d, 3, 30)) && (m.k !== 1 || isId(m.to));
 const validHoles = m => m.t === 'holes' && Array.isArray(m.h) && m.h.length <= 100;
 const BOOM_EVERY = 300; // un joueur ne peut pas casser plus vite que ça (ms)
 
@@ -44,7 +47,7 @@ export class Players {
         setTimeout(() => this.net.kick(id), 1000);
       },
       onPeerLeave: id => { this.drop(id); this.net.send({ t: 'bye', id }); },
-      allow: (m, id) => (m.t === 'p' ? validPose(m) : m.t === 'boom' ? validBoom(m) && this.boomAllowed(id) : m.t === 'tk' ? validTk(m) : validEvent(m)) && [...this.net.conns.keys()].indexOf(id) < MAX_PLAYERS - 1,
+      allow: (m, id) => (m.t === 'p' ? validPose(m) : m.t === 'boom' ? validBoom(m) && this.boomAllowed(id) : m.t === 'tk' ? validTk(m) : m.t === 'hk' ? validHk(m) : validEvent(m)) && [...this.net.conns.keys()].indexOf(id) < MAX_PLAYERS - 1,
     });
     // onglet caché ou casque posé : le jeu ne tourne plus, mais on reste dans la salle
     setInterval(() => { if (now() - this.sent > 900) this.send(); }, 1000);
@@ -70,6 +73,7 @@ export class Players {
     if (m.t === 'bye' && !this.net.isHost) { this.drop(m.id); return; }
     if (validBoom(m)) { if (m.from !== this.net.myId) this.onBoom?.(m); return; }
     if (m.t === 'tk') { if (validTk(m) && m.from !== this.net.myId) this.onThing?.(m); return; }
+    if (m.t === 'hk') { if (validHk(m) && m.from !== this.net.myId) { this.onHakari?.(m); if (m.to) this.onEvent?.(m); } return; }
     if (m.t === 'holes') { if (!this.net.isHost && validHoles(m)) this.onHoles?.(m.h.filter(Destruction.validHole)); return; }
     if (validEvent(m) && m.f && m.from !== this.net.myId) this.onFlash?.(m); // tout le monde voit l'éclair noir
     if (validEvent(m)) { this.onEvent?.(m); return; }
@@ -140,7 +144,7 @@ export class Players {
         const move = holder?.[hand].position.clone().sub(grabPoints(o.head, o.quat, o.body, o.hands, o.gorilla.neckToEyes)[point]);
         if (move && move.length() < 5) [o.head, o.hands[0].position, o.hands[1].position].forEach(p => p.add(move));
       }
-      o.gorilla.wear(o.target.e === 1 ? 1 : o.target.e >= 2 ? 2 : 0);
+      o.gorilla.wear([0, 1, 2, 2, 3][o.target.e ?? 0] ?? 0);
       o.gorilla.pose(o.head, o.quat, o.hands, o.down ? o.body : null);
     });
   }

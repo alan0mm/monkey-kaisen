@@ -60,9 +60,21 @@ function hood() {
 const MOB_CLOTH = new THREE.MeshStandardMaterial({ color: 0x111116, roughness: 0.8 });
 const MOB_HAIR = new THREE.MeshStandardMaterial({ color: 0x15110e, roughness: 0.55 });
 
-// renvoie wear(style) : 0 rien, 1 Yuji, 2 Mob
+// Hakari : cheveux clairs coiffés en arrière avec une grosse mèche relevée, veste gris foncé à col montant
+const HK_CLOTH = new THREE.MeshStandardMaterial({ color: 0x2a2d34, roughness: 0.75 });
+const HK_HAIR = new THREE.MeshStandardMaterial({ color: 0xe6dcc4, roughness: 0.65, flatShading: true });
+// (dans le repère de la tête, comme ses cheveux : visage vers +Z)
+function crest() {
+  const front = new THREE.SphereGeometry(0.13, 12, 8).scale(1, 0.6, 1.3).rotateX(-0.5).translate(0, 2.13, 0.1);
+  const back = new THREE.SphereGeometry(0.16, 12, 8).scale(1.1, 0.5, 1.2).rotateX(0.3).translate(0, 2.07, -0.06);
+  const sides = [-1, 1].map(s => new THREE.SphereGeometry(0.06, 8, 6).scale(0.7, 1.1, 1.4).translate(s * 0.16, 1.99, -0.03));
+  return mergeGeometries([front, back, ...sides]);
+}
+const collar = () => new THREE.CylinderGeometry(0.17, 0.2, 0.13, 18, 1, true).translate(0, 1.62, 0.0);
+
+// renvoie wear(style) : 0 rien, 1 Yuji, 2 Mob, 3 Hakari
 export function makeCostume(root, bones, firstPerson) {
-  const styles = { 1: [], 2: [] }, meshes = {}, scale = root.scale.x, inModel = bone => bone.getWorldPosition(V(0, 0, 0)).sub(root.position).divideScalar(scale);
+  const styles = { 1: [], 2: [], 3: [] }, meshes = {}, scale = root.scale.x, inModel = bone => bone.getWorldPosition(V(0, 0, 0)).sub(root.position).divideScalar(scale);
   root.traverse(o => { if (o.isMesh) meshes[o.name] = o; });
   let pieces = null;
   const dress = (name, material, grow, keep, key = name) => {
@@ -84,8 +96,17 @@ export function makeCostume(root, bones, firstPerson) {
     bone.add(mesh);
     pieces.push(mesh);
   };
+  const stick = (name, key, make, material) => { // une forme dans le repère d'une partie du corps, qui la suit
+    const body = meshes[name];
+    if (!body) return;
+    const mesh = new THREE.Mesh(once(key, make), material);
+    mesh.position.copy(body.position); mesh.quaternion.copy(body.quaternion); mesh.scale.copy(body.scale);
+    mesh.frustumCulled = false;
+    body.parent.add(mesh);
+    pieces.push(mesh);
+  };
   const button = () => new THREE.SphereGeometry(0.028, 10, 8).translate(0.13, 1.45, 0.29);
-  for (const [style, cloth] of [[1, CLOTH], [2, MOB_CLOTH]]) {
+  for (const [style, cloth] of [[1, CLOTH], [2, MOB_CLOTH], [3, HK_CLOTH]]) {
     pieces = styles[style];
     for (const s of ['G', 'D']) { // les manches s'arrêtent au poignet
       const hand = inModel(bones[`Main_${s}`]), up = inModel(bones[`AvantBras_${s}`]).sub(hand).normalize();
@@ -94,12 +115,16 @@ export function makeCostume(root, bones, firstPerson) {
     if (firstPerson) continue;
     dress('Torse_Mesh', cloth, 0.018, () => true);
     dress('Bassin_Mesh', cloth, 0.018, () => true);
-    pin(bones.Torse, 'bouton', button, GOLD);
+    if (style !== 3) pin(bones.Torse, 'bouton', button, GOLD);
     if (style === 1) {
       dress('Tete_Mesh', HAIR, 0.012, p => p.y > (p.z > 0 ? 1.99 + p.z * 0.2 : 1.99 + p.z * 0.9), 'cheveux');
       if (meshes.Tete_Mesh) pin(bones.Tete, 'meches', () => spikes(meshes.Tete_Mesh), HAIR);
       pin(bones.Torse, 'capuche', hood, RED);
+    } else if (style === 3) {
+      dress('Tete_Mesh', HK_HAIR, 0.02, p => p.y > (p.z > 0 ? 1.99 + p.z * 0.3 : 1.88 + p.z * 0.25), 'hk_cheveux');
+      stick('Tete_Mesh', 'hk_meche', crest, HK_HAIR);
+      pin(bones.Torse, 'hk_col', collar, new THREE.MeshStandardMaterial({ color: 0x2a2d34, roughness: 0.75, side: THREE.DoubleSide }));
     } else dress('Tete_Mesh', MOB_HAIR, 0.035, p => p.y > (p.z > 0.05 ? 1.97 + p.z * 0.05 : 1.8), 'bol');
   }
-  return style => [1, 2].forEach(k => styles[k].forEach(p => { p.visible = k === style; }));
+  return style => [1, 2, 3].forEach(k => styles[k].forEach(p => { p.visible = k === style; }));
 }

@@ -10,9 +10,10 @@ const KEY_TOP = 0.128, PRESS = 0.018; // dessus des touches et course, dans le r
 const CODE_MAX = 6, AIM_RANGE = 3;
 
 export class Computer {
+  // characters() : [{ name, color, power, on }] ; onChoose(i) : le message après avoir choisi
   // onEnter(code), onQuit() ; onOption(label) : le message à afficher, ou rien si l'option n'existe pas ; onKey(main) : une touche vient d'être enfoncée
-  constructor(scene, physics, { onEnter, onQuit, onKey, onOption }) {
-    Object.assign(this, { onEnter, onQuit, onKey, onOption, mic: null, code: '', keys: [], message: '', status: { text: 'HORS LIGNE', color: '#9aa7b4', room: null, players: 0 } });
+  constructor(scene, physics, { onEnter, onQuit, onKey, onOption, characters, onChoose }) {
+    Object.assign(this, { onEnter, onQuit, onKey, onOption, characters, onChoose, menu: null, mic: null, code: '', keys: [], message: '', status: { text: 'HORS LIGNE', color: '#9aa7b4', room: null, players: 0 } });
     this.root = new THREE.Group();
     this.root.position.copy(POS);
     this.root.rotation.y = YAW;
@@ -74,9 +75,10 @@ export class Computer {
     model.traverse(o => {
       if (o.isMesh) o.castShadow = o.receiveShadow = true;
       if (!o.name.startsWith('key_') || o.parent.name.startsWith('key_')) return;
-      const id = this.keys.length, box = new THREE.Box3();
       const meshes = [];
       o.traverse(m => { if (m.isMesh) meshes.push(m); });
+      if (o.name === 'key_OPTION_2') { this.arrows(o, meshes, parts); return; }
+      const id = this.keys.length, box = new THREE.Box3();
       for (const m of meshes) {
         const geo = new THREE.BufferGeometry();
         for (const name of ['position', 'normal']) geo.setAttribute(name, m.geometry.attributes[name].clone());
@@ -104,6 +106,34 @@ export class Computer {
     const mesh = new THREE.Mesh(mergeGeometries(parts), material);
     mesh.castShadow = mesh.receiveShadow = true;
     this.board.add(mesh);
+  }
+
+  // la touche OPTION 2 devient deux flèches, ◀ et ▶, pour le menu des personnages
+  arrows(node, meshes, parts) {
+    const cap = meshes.find(m => m.material.color.r < 0.5) ?? meshes[0], light = meshes.find(m => m !== cap)?.material.color ?? new THREE.Color(0xf9f9f9);
+    const geo = new THREE.BufferGeometry();
+    for (const name of ['position', 'normal']) geo.setAttribute(name, cap.geometry.attributes[name].clone());
+    geo.setIndex(cap.geometry.index.clone());
+    geo.applyMatrix4(this.toBoard.clone().multiply(cap.matrixWorld));
+    geo.computeBoundingBox();
+    const { min, max } = geo.boundingBox, mid = (min.x + max.x) / 2, z = (min.z + max.z) / 2, width = (max.x - min.x - 0.016) / 2;
+    const paint = (g, { r, g: gg, b }, id) => {
+      const n = g.attributes.position.count;
+      g.setAttribute('color', new THREE.BufferAttribute(new Float32Array(n * 3).map((_, i) => [r, gg, b][i % 3]), 3));
+      g.setAttribute('keyId', new THREE.BufferAttribute(new Float32Array(n).fill(id), 1));
+      return g;
+    };
+    for (const [k, label] of [[-1, 'GAUCHE'], [1, 'DROITE']]) {
+      const id = this.keys.length, x = mid + k * (width / 2 + 0.008);
+      const body = paint(geo.clone().translate(-mid, 0, 0).scale(width / (max.x - min.x), 1, 1).translate(x, 0, 0), cap.material.color, id);
+      const shape = new THREE.Shape([new THREE.Vector2(k * 0.032, 0), new THREE.Vector2(-k * 0.018, 0.028), new THREE.Vector2(-k * 0.018, -0.028)]);
+      const tip = new THREE.ExtrudeGeometry(shape, { depth: 0.004, bevelEnabled: false }).rotateX(-Math.PI / 2).translate(x, max.y - 0.002, z);
+      tip.deleteAttribute('uv'); tip.clearGroups();
+      tip.setIndex(Array.from({ length: tip.attributes.position.count }, (_, i) => i));
+      parts.push(body, paint(tip, light, id));
+      body.computeBoundingBox();
+      this.keys.push({ label, node, box: body.boundingBox.clone(), down: 0 });
+    }
   }
 
   keyAt(x, z, margin = 0.008) {
@@ -146,11 +176,18 @@ export class Computer {
     key.down = 1;
     this.message = '';
     const { label } = key;
-    if (label === 'ENTREE') {
+    const list = this.characters?.() ?? [];
+    if (label === 'OPTION 1') this.menu = this.menu === null ? Math.max(0, list.findIndex(c => c.on)) : null; // ouvre ou ferme le menu
+    else if (label === 'GAUCHE' || label === 'DROITE') {
+      if (this.menu === null) this.message = 'APPUIE SUR OPTION 1 POUR CHOISIR UN PERSONNAGE';
+      else this.menu = (this.menu + (label === 'DROITE' ? 1 : list.length - 1)) % list.length;
+    } else if (label === 'ENTREE' && this.menu !== null) { this.message = this.onChoose(this.menu); this.menu = null; }
+    else if (label === 'ENTREE') {
       if (this.code) this.onEnter(this.code); else this.message = 'TAPE D’ABORD UN CODE';
     } else if (label === 'DELETE') this.code = this.code.slice(0, -1);
     else if (label === 'QUIT') { this.code = ''; this.onQuit(); }
     else if (label.length === 1) {
+      this.menu = null;
       if (this.code.length < CODE_MAX) this.code += label; else this.message = `${CODE_MAX} CARACTÈRES MAXIMUM`;
     } else this.message = this.onOption?.(label) ?? `${label} : PAS ENCORE DISPONIBLE`;
     this.onKey?.(hand);
@@ -178,7 +215,8 @@ export class Computer {
     g.fillStyle = '#12101c'; g.fillRect(0, 0, 1024, 576);
     g.fillStyle = '#9b5cff'; g.fillRect(0, 0, 1024, 10);
     g.textAlign = 'center'; g.textBaseline = 'middle';
-    write('MONKEY KAISEN', 62, 50, '#ffffff', 800);
+    if (this.menu !== null) { this.drawMenu(g, write); this.texture.needsUpdate = true; return; }
+    write('MONKEY KAISEN', 66, 48, '#ffffff', 800);
     write(room ? 'Tape un autre code pour changer de salle' : 'Tape un code, puis ENTRÉE', 122, 32, '#b9b4cc', 500);
     const w = 108, gap = 16, x0 = 512 - (CODE_MAX * w + (CODE_MAX - 1) * gap) / 2;
     for (let i = 0; i < CODE_MAX; i++) {
@@ -192,13 +230,43 @@ export class Computer {
       write(`SALLE ${room}`, 432, 46, '#ffffff', 800);
       write(players > 1 ? `${players} joueurs ensemble` : 'Tu es seul : donne ce code à un ami', 486, 32, '#b9b4cc', 500);
     } else write('Le même code = le même serveur', 446, 32, '#b9b4cc', 500);
-    write('DELETE : effacer     QUIT : quitter la salle     OPTION 1 : Yuji     OPTION 2 : Mob', 542, 26, '#857fa0', 500);
-    if (this.mic) { // l'état du micro, en haut à droite
-      g.textAlign = 'right'; g.fillStyle = this.mic.color; g.font = '700 24px system-ui, sans-serif';
-      g.fillText(this.mic.text, 1004, 36);
-    }
+    write('DELETE : effacer     QUIT : quitter la salle     OPTION 1 : personnages', 542, 26, '#857fa0', 500);
+    this.drawMic(g);
     this.texture.needsUpdate = true;
   }
 
   setMic(mic) { this.mic = mic; this.draw(); }
+
+  drawMic(g) { // l'état du micro, en haut à droite, au-dessus du titre
+    if (!this.mic) return;
+    g.textAlign = 'right'; g.fillStyle = this.mic.color; g.font = '700 19px system-ui, sans-serif';
+    g.fillText(this.mic.text, 1008, 25);
+    g.textAlign = 'center';
+  }
+
+  // le menu des personnages : trois cartes, celle choisie avec les flèches est encadrée
+  drawMenu(g, write) {
+    const list = this.characters(), w = 270, gap = 34, x0 = 512 - (list.length * w + (list.length - 1) * gap) / 2;
+    write('CHOISIS TON PERSONNAGE', 66, 44, '#ffffff', 800);
+    list.forEach((c, i) => {
+      const x = x0 + i * (w + gap), chosen = i === this.menu, top = chosen ? 104 : 116, cx = x + w / 2;
+      g.fillStyle = chosen ? '#2c2645' : '#1b1829'; g.fillRect(x, top, w, 300);
+      g.lineWidth = chosen ? 8 : 4; g.strokeStyle = chosen ? c.color : '#3b3558'; g.strokeRect(x, top, w, 300);
+      // une petite tête de singe avec les cheveux du personnage
+      g.fillStyle = '#4a3326'; g.beginPath(); g.arc(cx, top + 108, 56, 0, Math.PI * 2); g.fill();
+      g.fillStyle = '#c9a185'; g.beginPath(); g.ellipse(cx, top + 124, 36, 28, 0, 0, Math.PI * 2); g.fill();
+      g.fillStyle = '#1a1210'; for (const s of [-1, 1]) { g.beginPath(); g.arc(cx + s * 16, top + 112, 6, 0, Math.PI * 2); g.fill(); }
+      g.fillStyle = c.hair; g.beginPath(); g.ellipse(cx, top + 70, 62, c.tall ?? 30, 0, Math.PI, Math.PI * 2); g.fill();
+      if (c.crest) { g.beginPath(); g.ellipse(cx + 6, top + 44, 40, 26, -0.25, 0, Math.PI * 2); g.fill(); }
+      g.fillStyle = '#ffffff'; g.font = '800 40px system-ui, sans-serif'; g.fillText(c.name, cx, top + 206);
+      g.fillStyle = '#b9b4cc'; g.font = '500 25px system-ui, sans-serif'; g.fillText(c.power, cx, top + 246);
+      if (c.on) { g.fillStyle = '#69db7c'; g.font = '800 24px system-ui, sans-serif'; g.fillText('✔ ÉQUIPÉ', cx, top + 280); }
+    });
+    // les flèches de chaque côté
+    g.fillStyle = '#9b5cff';
+    for (const k of [-1, 1]) { const x = 512 + k * 492; g.beginPath(); g.moveTo(x, 260); g.lineTo(x - k * 26, 232); g.lineTo(x - k * 26, 288); g.fill(); }
+    write(this.message || '◀ ▶ : choisir      ENTRÉE : équiper ou enlever      OPTION 1 : fermer', 462, 28, this.message ? '#ffc078' : '#d8d3ea', 600);
+    write('On ne peut avoir qu’un seul personnage à la fois', 512, 24, '#857fa0', 500);
+    this.drawMic(g);
+  }
 }

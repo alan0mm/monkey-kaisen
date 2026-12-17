@@ -3,6 +3,7 @@
 import * as THREE from 'three';
 import { Ragdoll, grabPoints } from './ragdoll.js?v=4';
 import { FLASH_HITS, isBehind } from './pouvoir.js?v=1';
+import { CLOSE_AT, DOOR_HITS, DOOR_CATCH } from './hakari.js?v=1';
 
 export const HITS_TO_KO = 5;  // nombre de coups avant de tomber
 export const LIVES = 5;       // nombre de K.O. avant de mourir
@@ -59,11 +60,15 @@ export class Fight {
       const flash = !!m.f && other.target.e === 1; // un éclair noir : seulement avec le personnage
       this.hurt(m.from, V(...m.d).clampLength(0, flash ? 9 : 6), flash);
     }
-    else if (m.t === 'psy' && (other.target.e ?? 0) >= 2 && V(...other.target.h).distanceTo(this.player.head()) < 16 && !this.ragdoll && now() > this.safeUntil && this.gorilla()) {
+    else if (m.t === 'psy' && (other.target.e === 2 || other.target.e === 3) && V(...other.target.h).distanceTo(this.player.head()) < 16 && !this.ragdoll && now() > this.safeUntil && this.gorilla()) {
       // télékinésie : attiré et tenu en l'air, ou projeté
       if (m.k) { this.fall(V(0, 1, 0), KO_TIME); this.holder = { id: m.from, hand: m.i, point: 1, psy: true }; this.ragdoll.grab(1); }
       else { this.fall(V(0, 0, 0), 2.5); this.ragdoll.throw(V(...m.d).clampLength(0, 14)); }
       this.onHurt?.(0.6);
+    }
+    else if (m.t === 'hk' && other.target.e === 4 && V(...other.target.h).distanceTo(this.player.head()) < 45) {
+      if (m.k === 1) this.hurt(m.from, V(...m.d).clampLength(0, 6)); // la boule
+      else if (m.k === 2) this.doors = { at: V(...m.p), from: m.from, time: now() + CLOSE_AT - 0.05 }; // les portes : je regarde moi-même si je suis dedans
     }
     else if (m.t === 'grab' && close && this.ragdoll && !other.target.k && (!this.holder || this.holder.id === m.from)) {
       this.holder = { id: m.from, hand: m.i, point: m.p };
@@ -176,6 +181,11 @@ export class Fight {
       track.recent = track.recent.filter(r => t - r.t < 0.15).concat({ t, swing: track.velocity.clone(), body: headMove.clone().divideScalar(dt) });
       if (this.holding?.hand !== i) this.punch(i, from, at, swing, t);
     });
+    if (this.doors && t > this.doors.time) { // les portes claquent : suis-je encore entre elles ?
+      const { at, from } = this.doors, flat = head.clone().sub(at).setY(0).length(), up = head.y - at.y;
+      this.doors = null;
+      if (flat < DOOR_CATCH && up > -0.3 && up < 2.1) this.hurt(from, V(0, 2.5, 0), false, DOOR_HITS);
+    }
     if (this.holding) {
       const k = this.players.others.get(this.holding.id)?.target.k;
       if ((!k || k[0] !== this.players.net.myId) && t - this.holding.since > 1) this.holding = null; // (1 s : le temps que le réseau le dise) // réveillé, parti, ou pris par un autre
