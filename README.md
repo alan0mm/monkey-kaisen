@@ -8,12 +8,14 @@ Jeu WebXR dans une ville, pour tester la locomotion de [GorillaLocomotion](https
 | Sauter | frapper fort avec les deux mains | Espace |
 | Grimper | appuyer sur le mur et tirer vers le bas | face au mur, regarder en haut et avancer |
 | Tourner | stick droit | souris (clic pour la capturer) |
-| Retour au départ | A / X (X seulement avec le personnage) | R |
+| Retour au départ | A / X (X seulement avec un personnage) | R |
 | Plier les doigts | gâchette, grip, B / Y | |
 | Taper un joueur | donner un vrai coup avec la main | clic (souris capturée) |
 | Ramasser un joueur K.O. | grip près de son corps | E |
 | Le lancer | bouger la main et relâcher le grip | E |
-| Éclair noir (avec le personnage) | A (manette droite) pile quand le poing touche | A pile quand le poing touche |
+| Éclair noir (Yuji) | A (manette droite) pile quand le poing touche | A pile quand le poing touche |
+| Télékinésie (Mob) | viser, A ; garder A pour tenir, lâcher pour lancer | viser à la souris, A ; garder A, lâcher pour lancer |
+| Attirer au lieu de pousser (Mob) | ramener la main vers soi en appuyant | reculer (S) en appuyant |
 
 ## Jouer à plusieurs
 
@@ -33,6 +35,18 @@ Touche OPTION 1 du PC pour l'équiper, encore une fois pour l'enlever. Cheveux r
 
 L'éclair noir : appuyer sur A pile au moment où le poing touche quelqu'un (0,3 s d'écart au maximum). Il compte pour 2 coups, projette l'adversaire et casse le mur derrière lui. Il faut ensuite attendre 10 s, sauf dans le dos : un coup de poing dans le dos enlève l'attente, et un éclair noir dans le dos n'en donne pas. Le compteur est au-dessus de la main droite. Réglages en haut de `pouvoir.js`.
 
+## Personnage : Mob
+
+Touche OPTION 2 du PC pour l'équiper (un seul personnage à la fois). Cheveux noirs au bol, uniforme noir.
+
+La télékinésie, une seule compétence avec 25 s d'attente, sur A :
+- visée sur un joueur, main poussée en avant : il est projeté (et casse le mur qu'il percute) ;
+- visée sur un joueur, main ramenée vers soi : il est attiré et tenu en l'air devant soi ; lâcher A le lance ;
+- visée sur une voiture ou un des arbres de la place : on la soulève ; lâcher A la lance, avec l'élan de la main. Elle casse les murs, puis revient à sa place au bout de 20 s.
+Une aura violette entoure la main et ce qui est tenu. Tout le monde voit les mêmes objets bouger.
+
+Se faire écraser par une voiture (qui roule ou qui est lancée) compte pour 2 coups. Réglages en haut de `telekinesie.js`.
+
 ## Destruction
 
 Un joueur qui percute un mur assez vite y laisse un vrai trou : lancé, porté et cogné contre le mur, ou tapé alors qu'il est juste devant. Plus le choc est fort, plus le trou est grand, et on peut passer au travers des murs fins. Les sols se fissurent mais ne se percent pas ; arbres, poteaux, voitures et PC restent entiers. Toute la salle voit les mêmes trous, même ceux qui arrivent après ; au-delà de 60, les plus vieux se réparent. Changer de salle remet la ville à neuf. Réglages en haut de `destruction.js` (taille, durée des débris) et de `ragdoll.js` (`CRASH_SPEED`).
@@ -48,7 +62,8 @@ Un joueur qui percute un mur assez vite y laisse un vrai trou : lancé, porté e
 - `pc.js` + `clavier.glb` : le PC de la place et son clavier
 - `joueurs.js` + `net.js` : le multijoueur avec [PeerJS](https://peerjs.com)
 - `bagarre.js` : coups, K.O., ramassage ; `ragdoll.js` : le corps tout mou
-- `pouvoir.js` : poings bleus et éclair noir ; `costume.js` : la tenue du personnage
+- `telekinesie.js` : la télékinésie, les arbres qui bougent, les dégâts des voitures
+- `pouvoir.js` : poings bleus et éclair noir ; `costume.js` : les tenues des personnages
 - `destruction.js` : trous dans les murs, débris, poussière, fissures
 - `main.js` : VR, clavier, boucle
 

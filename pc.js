@@ -192,7 +192,7 @@ export class Computer {
       write(`SALLE ${room}`, 432, 46, '#ffffff', 800);
       write(players > 1 ? `${players} joueurs ensemble` : 'Tu es seul : donne ce code à un ami', 486, 32, '#b9b4cc', 500);
     } else write('Le même code = le même serveur', 446, 32, '#b9b4cc', 500);
-    write('DELETE : effacer     QUIT : quitter la salle     OPTION 1 : personnage Yuji', 542, 26, '#857fa0', 500);
+    write('DELETE : effacer     QUIT : quitter la salle     OPTION 1 : Yuji     OPTION 2 : Mob', 542, 26, '#857fa0', 500);
     this.texture.needsUpdate = true;
   }
 }

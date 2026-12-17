@@ -1,13 +1,14 @@
 import * as THREE from 'three';
 import { GorillaPlayer } from './locomotion.js';
-import { buildWorld, SPAWN } from './world.js?v=7';
-import { Gorilla } from './gorille.js?v=7';
-import { Players } from './joueurs.js?v=6';
-import { Fight } from './bagarre.js?v=5';
-import { Display } from './affichage.js?v=4';
+import { buildWorld, SPAWN } from './world.js?v=8';
+import { Gorilla } from './gorille.js?v=8';
+import { Players } from './joueurs.js?v=7';
+import { Fight } from './bagarre.js?v=6';
+import { Display } from './affichage.js?v=5';
 import { Destruction } from './destruction.js?v=1';
-import { Computer } from './pc.js?v=2';
+import { Computer } from './pc.js?v=3';
 import { Power, PowerEffects } from './pouvoir.js?v=1';
+import { Telekinesis } from './telekinesie.js?v=1';
 
 const V = (x, y, z) => new THREE.Vector3(x, y, z);
 
@@ -36,7 +37,7 @@ function resize() {
 addEventListener('resize', resize);
 resize();
 
-const { physics, sky, cars, ready } = buildWorld(scene);
+const { physics, sky, cars, trees, ready } = buildWorld(scene);
 ready.then(() => { renderer.shadowMap.needsUpdate = true; }).catch(error => console.error('Ville non chargée :', error));
 const player = new GorillaPlayer(physics); // vitesse « rapide » par défaut, voir SPEEDS dans locomotion.js
 
@@ -76,13 +77,16 @@ function livePose() {
 // --- Multijoueur : le PC de la place, et les autres joueurs -----------------
 const players = new Players(scene, { makeGorilla: () => gorilla?.another() ?? null, onStatus: showStatus });
 const computer = new Computer(scene, physics, {
-  onEnter: code => { fight.reset(); destruction.setHoles([]); players.join(code); },
+  onEnter: code => { fight.reset(); destruction.setHoles([]); tk.reset(); players.join(code); },
   onQuit: () => players.leave(),
   onOption: label => {
-    if (label !== 'OPTION 1') return null;
-    if (power.toggle()) { sound(90, 700, 0.5, 0.25, 'sawtooth'); return 'YUJI ÉQUIPÉ !'; }
+    // un seul personnage à la fois
+    const [mine, other, name] = label === 'OPTION 1' ? [power, tk, 'YUJI'] : label === 'OPTION 2' ? [tk, power, 'MOB'] : [];
+    if (!mine) return null;
+    if (other.equipped) other.toggle();
+    if (mine.toggle()) { sound(90, 700, 0.5, 0.25, 'sawtooth'); return `${name} ÉQUIPÉ !`; }
     sound(500, 90, 0.35, 0.15, 'sawtooth');
-    return 'YUJI ENLEVÉ';
+    return `${name} ENLEVÉ`;
   },
   onKey: hand => { clickSound(); sources[hand]?.gamepad?.hapticActuators?.[0]?.pulse?.(0.6, 30); },
 });
@@ -182,6 +186,38 @@ function crashSound(volume, force) { // un grondement, puis les gravats
     noise.start(t);
   } catch { /* pas de son */ }
 }
+// --- Le personnage « Mob » : la télékinésie (A pour prendre, garder A pour tenir, lâcher A pour lancer) ---
+function tkAim() {
+  const eyes = player.head(), hand = player.hands[1].last.clone();
+  const look = V(0, 0, -1).applyQuaternion(new THREE.Quaternion().setFromAxisAngle(V(0, 1, 0), player.yaw).multiply(headRot));
+  // en VR on vise avec la tête et la main ; au clavier avec la souris
+  // (main contre le corps : surtout la tête, sinon la visée part vers le bas)
+  const reach = hand.clone().sub(eyes), share = vr ? 0.45 * THREE.MathUtils.clamp((reach.length() - 0.25) / 0.35, 0, 1) : 0;
+  const dir = look.multiplyScalar(1 - share).add(reach.normalize().multiplyScalar(share)).normalize();
+  return { eyes, hand, dir };
+}
+// main ramenée vers soi (VR), ou en reculant (clavier) : on attire au lieu de pousser
+function pulling() {
+  if (!vr) return keys.has('KeyS') || keys.has('ArrowDown');
+  const { dir, eyes, hand } = tkAim();
+  const along = fight.tracks[1].recent.reduce((a, r) => (Math.abs(r.swing.dot(dir)) > Math.abs(a) ? r.swing.dot(dir) : a), 0);
+  if (Math.abs(along) > 0.8) return along < 0;
+  return hand.sub(eyes).dot(dir) < 0.3;
+}
+const tk = new Telekinesis({
+  scene, physics, cars, trees, players, fight, aim: tkAim,
+  throwVelocity: () => (vr ? fight.throwSpeed(1).multiplyScalar(1.2) : tkAim().dir.multiplyScalar(16).add(V(0, 2.5, 0))),
+  onCast: type => {
+    if (type === 'push') sound(700, 60, 0.45, 0.35, 'sawtooth');
+    else if (type === 'throw') sound(500, 50, 0.5, 0.3, 'triangle');
+    else sound(60, 520, 0.55, 0.3, 'sine');
+    buzz(1, 0.8, 200);
+  },
+  onImpact: crash => { const boom = destruction.impact(crash); if (boom) players.net.send(boom); },
+  onChange: () => { renderer.shadowMap.needsUpdate = true; },
+});
+fight.tk = tk;
+players.onThing = m => tk.receive(m);
 const aimDot = document.getElementById('aim');
 function updateComputer(dt) {
   const aiming = !vr && !fight.ko && document.pointerLockElement === renderer.domElement;
@@ -232,7 +268,8 @@ function readXR(frame) {
     if (!gripped[i] && grip > 0.6) { gripped[i] = true; fight.grab(i, player.hands[i].last, 0.35); }
     else if (gripped[i] && grip < 0.4) { gripped[i] = false; fight.release(i); }
     const down = !!pad.buttons[4]?.pressed; // A ou X : retour au départ
-    if (down && !pressed[i] && vrReady && !fight.ko) { if (i === 1 && power.equipped) power.press(); else respawn(); } // avec le personnage, A lance l'éclair noir
+    if (down && !pressed[i] && vrReady && !fight.ko) { if (i === 1 && power.equipped) power.press(); else if (i === 1 && tk.equipped) tk.press(pulling()); else respawn(); } // avec un personnage, A lance son pouvoir
+    if (!down && pressed[i] && i === 1) tk.letGo();
     pressed[i] = down;
     if (i === 1) {
       const x = pad.axes[2] ?? pad.axes[0] ?? 0;
@@ -253,14 +290,14 @@ addEventListener('keydown', e => {
   if (e.repeat) return;
   keys.add(e.code);
   if (e.code === 'KeyR' && !fight.ko) respawn();
-  if (e.code === 'KeyQ' && !fight.ko) power.press(); // la touche A d'un clavier français
+  if (e.code === 'KeyQ' && !fight.ko) { power.press(); tk.press(pulling()); } // la touche A d'un clavier français
   if (e.code === 'KeyE') { // ramasser un joueur K.O., puis le lancer devant soi
     if (fight.holding) fight.release(1, camera.getWorldDirection(V(0, 0, 0)).multiplyScalar(7).add(V(0, 2.5, 0)));
     else fight.grab(1, player.head(), 1.8);
   }
   if (e.code === 'Space' && jump <= 0) jump = 0.34;
 });
-addEventListener('keyup', e => keys.delete(e.code));
+addEventListener('keyup', e => { keys.delete(e.code); if (e.code === 'KeyQ') tk.letGo(); });
 addEventListener('blur', () => keys.clear());
 addEventListener('mousemove', e => {
   if (document.pointerLockElement !== renderer.domElement) return;
@@ -332,6 +369,7 @@ let previous = 0;
 function simulate(dt) {
   const carrier = fight.ko ? null : cars.findCarrier(player);
   cars.update(players.time);
+  tk.update(dt);
   cars.carry(player, carrier);
   physics.focus(player.head());
   if (fight.ko) fight.stepKO(dt); else player.step(dt);
@@ -351,8 +389,11 @@ function loop(now, frame) {
   rig.rotation.y = player.yaw;
   handMeshes.forEach((mesh, i) => mesh.position.copy(player.hands[i].last));
   const [head, headQuat, hands, bodyQuat] = poseGorilla();
-  players.update(dt, head, headQuat, hands, bodyQuat, fight.state(), fight.score(), power.equipped ? 1 : undefined);
-  gorilla?.wear(power.equipped);
+  players.update(dt, head, headQuat, hands, bodyQuat, fight.state(), fight.score(), power.equipped ? 1 : tk.equipped ? (tk.active ? 3 : 2) : undefined);
+  gorilla?.wear(power.equipped ? 1 : tk.equipped ? 2 : 0);
+  const psy = tk.active && tk.equipped ? [player.hands[1].last] : [];
+  players.others.forEach(o => { if (o.gorilla && o.target.e === 3) psy.push(o.hands[1].position); });
+  tk.draw(dt, psy);
   const strong = power.equipped && gorilla ? [gorilla] : [];
   players.others.forEach(o => { if (o.gorilla && o.target.e === 1) strong.push(o.gorilla); });
   effects.update(dt, strong, player.head());
@@ -384,4 +425,4 @@ async function checkVR() {
 checkVR();
 navigator.xr?.addEventListener?.('devicechange', checkVR);
 
-window.turbo = { player, physics, keys, look, readDesktop, simulate, respawn, scene, renderer, handPose, headRot, poseGorilla, players, fight, cars, display, destruction, power, effects, showFlash, loop, computer, camera, get gorilla() { return gorilla; } }; // pour le débogage
+window.turbo = { player, physics, keys, look, readDesktop, simulate, respawn, scene, renderer, handPose, headRot, poseGorilla, players, fight, cars, display, destruction, power, effects, showFlash, tk, trees, loop, computer, camera, get gorilla() { return gorilla; } }; // pour le débogage

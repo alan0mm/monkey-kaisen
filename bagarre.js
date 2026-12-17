@@ -59,10 +59,16 @@ export class Fight {
       const flash = !!m.f && other.target.e === 1; // un éclair noir : seulement avec le personnage
       this.hurt(m.from, V(...m.d).clampLength(0, flash ? 9 : 6), flash);
     }
+    else if (m.t === 'psy' && (other.target.e ?? 0) >= 2 && V(...other.target.h).distanceTo(this.player.head()) < 16 && !this.ragdoll && now() > this.safeUntil && this.gorilla()) {
+      // télékinésie : attiré et tenu en l'air, ou projeté
+      if (m.k) { this.fall(V(0, 1, 0), KO_TIME); this.holder = { id: m.from, hand: m.i, point: 1, psy: true }; this.ragdoll.grab(1); }
+      else { this.fall(V(0, 0, 0), 2.5); this.ragdoll.throw(V(...m.d).clampLength(0, 14)); }
+      this.onHurt?.(0.6);
+    }
     else if (m.t === 'grab' && close && this.ragdoll && !other.target.k && (!this.holder || this.holder.id === m.from)) {
       this.holder = { id: m.from, hand: m.i, point: m.p };
       this.ragdoll.grab(m.p);
-    } else if (m.t === 'drop' && this.holder?.id === m.from) this.freed(V(...m.v).clampLength(0, MAX_THROW));
+    } else if (m.t === 'drop' && this.holder?.id === m.from) this.freed(V(...m.v).clampLength(0, this.holder.psy ? 18 : MAX_THROW));
   }
 
   // je viens de heurter un mur : il casse. crash = { point, normal, speed, collider }
@@ -72,7 +78,10 @@ export class Fight {
     this.onCrash?.(crash);
   }
 
-  hurt(from, push, flash = false) {
+  // écrasé par une voiture ou un arbre lancé : deux coups d'un coup
+  crushed(velocity) { this.hurt('voiture', velocity.setY(0).multiplyScalar(1.1).add(V(0, 3, 0)), false, 2); }
+
+  hurt(from, push, flash = false, amount = flash ? FLASH_HITS : 1) {
     const t = now();
     if (this.ragdoll || t < this.safeUntil || (!flash && t - (this.lastFrom.get(from) ?? -9) < COOLDOWN * 0.3)) return;
     const gorilla = this.gorilla();
@@ -80,7 +89,7 @@ export class Fight {
     this.lastFrom.set(from, t);
     if (t - this.lastHit > FORGET_TIME) this.hits = 0;
     this.lastHit = t;
-    this.hits += flash ? FLASH_HITS : 1;
+    this.hits += amount;
     if (this.hits < HITS_TO_KO) {
       this.player.velocity.addScaledVector(push, 0.4).add(V(0, 0.8, 0));
       this.onHurt?.(this.hits / HITS_TO_KO);
@@ -89,18 +98,25 @@ export class Fight {
       if (wall && wall.normal.y < 0.6) this.crash({ ...wall, speed: push.length() });
       return;
     }
-    this.release(0); this.release(1);
-    const [head, headQuat, hands] = this.livePose();
-    const { neck, bodyQuat } = gorilla.bodyFromHead(head, headQuat);
-    this.ragdoll = new Ragdoll(this.physics, gorilla.neckToEyes, { neck, bodyQuat, hands: hands.map(h => h.position),
-      velocity: this.player.velocity.clone(), push: push.clone().multiplyScalar(0.7).add(V(0, 1.5, 0)) });
-    this.wakeAt = t + KO_TIME;
+    this.fall(push.clone().multiplyScalar(0.7).add(V(0, 1.5, 0)), KO_TIME);
     this.hits = 0;
     this.onKO?.();
     this.loseLife();
   }
 
+  // le corps devient tout mou pendant ce temps (s)
+  fall(push, time) {
+    const gorilla = this.gorilla();
+    this.release(0); this.release(1);
+    const [head, headQuat, hands] = this.livePose();
+    const { neck, bodyQuat } = gorilla.bodyFromHead(head, headQuat);
+    this.ragdoll = new Ragdoll(this.physics, gorilla.neckToEyes, { neck, bodyQuat, hands: hands.map(h => h.position),
+      velocity: this.player.velocity.clone(), push });
+    this.wakeAt = now() + time;
+  }
+
   freed(velocity) {
+    if (this.holder?.psy) this.wakeAt = Math.min(this.wakeAt, now() + 3); // lancé par la télékinésie : on se relève vite
     this.holder = null;
     this.ragdoll?.throw(velocity);
   }
@@ -121,7 +137,10 @@ export class Fight {
     if (this.holder) {
       const other = this.players.others.get(this.holder.id);
       if (!other || other.target.k) this.freed(V(0, 0, 0)); // parti, ou K.O. à son tour
-      else this.ragdoll.pinAt.copy(other.hands[this.holder.hand].position);
+      else if (this.holder.psy) { // tenu en l'air, un peu devant sa main
+        const hand = other.hands[this.holder.hand].position, goal = hand.clone().add(hand.clone().sub(other.head).setY(0).normalize().multiplyScalar(1.4)).add(V(0, 0.15, 0));
+        this.ragdoll.pinAt.add(goal.sub(this.ragdoll.pinAt).clampLength(0, 12 * dt));
+      } else this.ragdoll.pinAt.copy(other.hands[this.holder.hand].position);
     }
     this.ragdoll.step(dt);
     if (this.ragdoll.crash) { this.crash(this.ragdoll.crash); this.ragdoll.crash = null; }
@@ -137,7 +156,7 @@ export class Fight {
   }
 
   // l'état envoyé avec ma pose : [qui me tient, par quelle main, par quel endroit], ou rien si je suis debout
-  state() { return this.ragdoll ? [this.holder?.id ?? '', this.holder?.hand ?? 0, this.holder?.point ?? 0] : undefined; }
+  state() { return this.ragdoll ? [this.holder?.id ?? '', this.holder?.hand ?? 0, this.holder?.point ?? 0, ...(this.holder?.psy ? [1] : [])] : undefined; }
 
   // envoyé aussi : mes coups reçus et mes vies
   score() { return [this.hits, this.lives]; }
@@ -159,7 +178,7 @@ export class Fight {
     });
     if (this.holding) {
       const k = this.players.others.get(this.holding.id)?.target.k;
-      if (!k || (k[0] !== this.players.net.myId && t - this.holding.since > 1)) this.holding = null; // réveillé, parti, ou pris par un autre
+      if ((!k || k[0] !== this.players.net.myId) && t - this.holding.since > 1) this.holding = null; // (1 s : le temps que le réseau le dise) // réveillé, parti, ou pris par un autre
     }
   }
 
@@ -217,9 +236,9 @@ export class Fight {
   }
 
   // lâche, ou lance avec la vitesse de la main
-  release(hand, velocity = this.throwSpeed(hand)) {
+  release(hand, velocity = this.throwSpeed(hand), max = MAX_THROW) {
     if (this.holding?.hand !== hand) return;
-    this.players.net.send({ t: 'drop', to: this.holding.id, v: velocity.clampLength(0, MAX_THROW).toArray() });
+    this.players.net.send({ t: 'drop', to: this.holding.id, v: velocity.clampLength(0, max).toArray() });
     this.lastPunch.set(this.holding.id, now());
     this.holding = null;
   }

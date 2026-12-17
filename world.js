@@ -3,7 +3,8 @@ import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { PhysicsWorld } from './locomotion.js';
 import { SOLIDS } from './ville-collisions.js';
-import { Cars, splitCars } from './voitures.js';
+import { Cars, splitCars } from './voitures.js?v=2';
+import { Trees, splitTrees } from './telekinesie.js?v=1';
 
 export const SPAWN = new THREE.Vector3(0, 0.95, 14); // la tête, sur la place, face au ring
 const SIZE = 154, HEIGHT = 51; // la ville va de -154 à 154 m
@@ -142,11 +143,13 @@ function buildLight(scene) {
 
 export function buildWorld(scene) {
   const { solids, parked } = splitCars(SOLIDS), cars = new Cars(parked);
-  const physics = buildPhysics(solids), sky = buildSky(scene);
-  physics.movers = cars.solids;
+  const { solids: fixed, trees: planted } = splitTrees(solids), trees = new Trees(planted); // les arbres aussi bougent
+  const physics = buildPhysics(fixed), sky = buildSky(scene);
+  physics.movers = cars.solids.concat(trees.solids);
   buildLight(scene);
   const ready = new GLTFLoader().loadAsync('ville.glb').then(({ scene: city }) => {
     cars.detach(['mat', 'brillant'].map(name => city.getObjectByName(name)), scene, MATERIALS.brillant);
+    trees.detach(['mat', 'brillant'].map(name => city.getObjectByName(name)), scene, MATERIALS.mat);
     city.traverse(o => {
       if (!o.isMesh) return;
       o.material = MATERIALS[o.name] ?? MATERIALS.mat;
@@ -156,5 +159,5 @@ export function buildWorld(scene) {
     scene.add(city);
     return city;
   });
-  return { physics, sky, cars, ready };
+  return { physics, sky, cars, trees, ready };
 }

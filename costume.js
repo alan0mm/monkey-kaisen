@@ -56,10 +56,15 @@ function hood() {
   return mergeGeometries([collar, back]);
 }
 
-// renvoie wear(oui ou non)
+// Mob : cheveux noirs « au bol », uniforme noir
+const MOB_CLOTH = new THREE.MeshStandardMaterial({ color: 0x111116, roughness: 0.8 });
+const MOB_HAIR = new THREE.MeshStandardMaterial({ color: 0x15110e, roughness: 0.55 });
+
+// renvoie wear(style) : 0 rien, 1 Yuji, 2 Mob
 export function makeCostume(root, bones, firstPerson) {
-  const pieces = [], meshes = {}, scale = root.scale.x, inModel = bone => bone.getWorldPosition(V(0, 0, 0)).sub(root.position).divideScalar(scale);
+  const styles = { 1: [], 2: [] }, meshes = {}, scale = root.scale.x, inModel = bone => bone.getWorldPosition(V(0, 0, 0)).sub(root.position).divideScalar(scale);
   root.traverse(o => { if (o.isMesh) meshes[o.name] = o; });
+  let pieces = null;
   const dress = (name, material, grow, keep, key = name) => {
     const body = meshes[name];
     if (!body) return;
@@ -71,25 +76,30 @@ export function makeCostume(root, bones, firstPerson) {
     body.parent.add(mesh);
     pieces.push(mesh);
   };
-  for (const s of ['G', 'D']) { // les manches s'arrêtent au poignet
-    const hand = inModel(bones[`Main_${s}`]), up = inModel(bones[`AvantBras_${s}`]).sub(hand).normalize();
-    dress(`Bras_${s}`, CLOTH, 0.016, p => p.clone().sub(hand).dot(up) > 0.06);
+  const pin = (bone, key, make, material) => {
+    const mesh = new THREE.Mesh(once(key, make), material);
+    bone.updateWorldMatrix(true, false);
+    mesh.applyMatrix4(bone.matrixWorld.clone().invert().multiply(root.matrixWorld));
+    mesh.frustumCulled = false;
+    bone.add(mesh);
+    pieces.push(mesh);
+  };
+  const button = () => new THREE.SphereGeometry(0.028, 10, 8).translate(0.13, 1.45, 0.29);
+  for (const [style, cloth] of [[1, CLOTH], [2, MOB_CLOTH]]) {
+    pieces = styles[style];
+    for (const s of ['G', 'D']) { // les manches s'arrêtent au poignet
+      const hand = inModel(bones[`Main_${s}`]), up = inModel(bones[`AvantBras_${s}`]).sub(hand).normalize();
+      dress(`Bras_${s}`, cloth, 0.016, p => p.clone().sub(hand).dot(up) > 0.06, `Bras_${s}`);
+    }
+    if (firstPerson) continue;
+    dress('Torse_Mesh', cloth, 0.018, () => true);
+    dress('Bassin_Mesh', cloth, 0.018, () => true);
+    pin(bones.Torse, 'bouton', button, GOLD);
+    if (style === 1) {
+      dress('Tete_Mesh', HAIR, 0.012, p => p.y > (p.z > 0 ? 1.99 + p.z * 0.2 : 1.99 + p.z * 0.9), 'cheveux');
+      if (meshes.Tete_Mesh) pin(bones.Tete, 'meches', () => spikes(meshes.Tete_Mesh), HAIR);
+      pin(bones.Torse, 'capuche', hood, RED);
+    } else dress('Tete_Mesh', MOB_HAIR, 0.035, p => p.y > (p.z > 0.05 ? 1.97 + p.z * 0.05 : 1.8), 'bol');
   }
-  if (!firstPerson) {
-    dress('Torse_Mesh', CLOTH, 0.018, () => true);
-    dress('Bassin_Mesh', CLOTH, 0.018, () => true);
-    dress('Tete_Mesh', HAIR, 0.012, p => p.y > (p.z > 0 ? 1.99 + p.z * 0.2 : 1.99 + p.z * 0.9), 'cheveux');
-    const pin = (bone, key, make, material) => {
-      const mesh = new THREE.Mesh(once(key, make), material);
-      bone.updateWorldMatrix(true, false);
-      mesh.applyMatrix4(bone.matrixWorld.clone().invert().multiply(root.matrixWorld));
-      mesh.frustumCulled = false;
-      bone.add(mesh);
-      pieces.push(mesh);
-    };
-    if (meshes.Tete_Mesh) pin(bones.Tete, 'meches', () => spikes(meshes.Tete_Mesh), HAIR);
-    pin(bones.Torse, 'capuche', hood, RED);
-    pin(bones.Torse, 'bouton', () => new THREE.SphereGeometry(0.028, 10, 8).translate(0.13, 1.45, 0.29), GOLD);
-  }
-  return on => pieces.forEach(p => { p.visible = on; });
+  return style => [1, 2].forEach(k => styles[k].forEach(p => { p.visible = k === style; }));
 }

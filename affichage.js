@@ -2,7 +2,8 @@
 // pour les joueurs que j'ai tapés), mes vies, les impacts, le message de mort.
 import * as THREE from 'three';
 import { FLASH_COOLDOWN } from './pouvoir.js?v=1';
-import { HITS_TO_KO, LIVES } from './bagarre.js?v=5';
+import { TK_COOLDOWN } from './telekinesie.js?v=1';
+import { HITS_TO_KO, LIVES } from './bagarre.js?v=6';
 
 // une petite image toujours tournée vers la caméra, redessinée seulement si « key » change
 class Panel {
@@ -87,17 +88,19 @@ export class Display {
     this.lives.sprite.position.y += 0.13;
     this.lives.draw(fight.lives, (g, w, h) => hearts(g, fight.lives, w / 2, h / 2, 50));
 
-    // l'éclair noir, au-dessus de ma main droite : prêt, ou combien de secondes à attendre
-    const { power } = fight, wait = Math.ceil(power.wait), done = 1 - power.wait / FLASH_COOLDOWN;
+    // le pouvoir, au-dessus de ma main droite : prêt, ou combien de secondes à attendre
+    const yuji = fight.power.equipped, power = yuji ? fight.power : fight.tk ?? fight.power;
+    const wait = Math.ceil(power.wait), done = 1 - power.wait / (yuji ? FLASH_COOLDOWN : TK_COOLDOWN);
+    const [name, color, dark] = yuji ? ['ÉCLAIR', '#ff2436', '#7a1420'] : ['PSY', '#b05cff', '#4a1f7a'];
     this.power.sprite.visible = power.equipped;
     this.power.sprite.position.copy(fight.player.hands[1].last);
     this.power.sprite.position.y += 0.2;
-    if (power.equipped) this.power.draw(Math.round(done * 40), (g, w, h) => {
+    if (power.equipped) this.power.draw(`${name} ${Math.round(done * 40)}`, (g, w, h) => {
       g.fillStyle = '#0b0910e0'; g.fillRect(0, 0, w, h);
-      g.lineWidth = 6; g.strokeStyle = '#ff2436'; g.strokeRect(3, 3, w - 6, h - 6);
-      g.fillStyle = wait ? '#7a1420' : '#ff2436'; g.fillRect(12, h - 20, (w - 24) * done, 8);
+      g.lineWidth = 6; g.strokeStyle = color; g.strokeRect(3, 3, w - 6, h - 6);
+      g.fillStyle = wait ? dark : color; g.fillRect(12, h - 20, (w - 24) * done, 8);
       g.fillStyle = '#ffffff'; g.font = '800 30px system-ui, sans-serif';
-      g.fillText(wait ? `ÉCLAIR : ${wait} s` : 'ÉCLAIR : A', w / 2, h * 0.42);
+      g.fillText(wait ? `${name} : ${wait} s` : `${name} : A`, w / 2, h * 0.42);
     });
 
     players.others.forEach((other, id) => {

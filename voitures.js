@@ -115,6 +115,7 @@ export class Cars {
     this.time = time;
     const m = new THREE.Matrix4();
     this.list.forEach((car, i) => {
+      if (car.taken) { if (this.shadows) this.shadows.setMatrixAt(i, m.makeScale(0, 0, 0)); return; } // soulevée par la télékinésie
       const { route, at, group, solids } = car, before = V(at.x, 0, at.z);
       onLoop(time * SPEED % loopLength(route.half) + route.start * loopLength(route.half), route.half, route.right, at);
       at.x += route.x; at.z += route.z;
