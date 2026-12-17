@@ -70,6 +70,11 @@ export class Fight {
       if (m.k === 1) this.hurt(m.from, V(...m.d).clampLength(0, 6)); // la boule
       else if (m.k === 2) this.doors = { at: V(...m.p), from: m.from, time: now() + CLOSE_AT - 0.05 }; // les portes : je regarde moi-même si je suis dedans
     }
+    else if (m.t === 'mk' && other.target.e === 5) {
+      const far = V(...other.target.h).distanceTo(this.player.head());
+      if (m.k === 0 && far < REACH) this.hurt(m.from, V(...m.d).clampLength(0, 4), false, 1, true); // le sabre : jamais de K.O.
+      else if (m.k === 1 && far < 16) this.hurt(m.from, V(...m.d).clampLength(0, 10));   // poussé par la téléportation
+    }
     else if (m.t === 'grab' && close && this.ragdoll && !other.target.k && (!this.holder || this.holder.id === m.from)) {
       this.holder = { id: m.from, hand: m.i, point: m.p };
       this.ragdoll.grab(m.p);
@@ -86,7 +91,8 @@ export class Fight {
   // écrasé par une voiture ou un arbre lancé : deux coups d'un coup
   crushed(velocity) { this.hurt('voiture', velocity.setY(0).multiplyScalar(1.1).add(V(0, 3, 0)), false, 2); }
 
-  hurt(from, push, flash = false, amount = flash ? FLASH_HITS : 1) {
+  // noKO : le coup compte, mais ne peut pas faire tomber K.O. (le sabre de Maki)
+  hurt(from, push, flash = false, amount = flash ? FLASH_HITS : 1, noKO = false) {
     const t = now();
     if (this.ragdoll || t < this.safeUntil || (!flash && t - (this.lastFrom.get(from) ?? -9) < COOLDOWN * 0.3)) return;
     const gorilla = this.gorilla();
@@ -95,6 +101,7 @@ export class Fight {
     if (t - this.lastHit > FORGET_TIME) this.hits = 0;
     this.lastHit = t;
     this.hits += amount;
+    if (noKO) this.hits = Math.min(this.hits, HITS_TO_KO - 1);
     if (this.hits < HITS_TO_KO) {
       this.player.velocity.addScaledVector(push, 0.4).add(V(0, 0.8, 0));
       this.onHurt?.(this.hits / HITS_TO_KO);
@@ -179,7 +186,7 @@ export class Fight {
       const swing = move.sub(headMove).divideScalar(dt); // la main par rapport à mon corps
       track.velocity.lerp(swing, 1 - Math.exp(-30 * dt));
       track.recent = track.recent.filter(r => t - r.t < 0.15).concat({ t, swing: track.velocity.clone(), body: headMove.clone().divideScalar(dt) });
-      if (this.holding?.hand !== i) this.punch(i, from, at, swing, t);
+      if (this.holding?.hand !== i && !this.busy?.(i)) this.punch(i, from, at, swing, t); // busy(i) : cette main tient une arme
     });
     if (this.doors && t > this.doors.time) { // les portes claquent : suis-je encore entre elles ?
       const { at, from } = this.doors, flat = head.clone().sub(at).setY(0).length(), up = head.y - at.y;

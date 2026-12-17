@@ -4,7 +4,7 @@ import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { PhysicsWorld } from './locomotion.js';
 import { SOLIDS } from './ville-collisions.js';
 import { Cars, splitCars } from './voitures.js?v=2';
-import { Trees, splitTrees } from './telekinesie.js?v=1';
+import { Trees, splitTrees } from './telekinesie.js?v=2';
 
 export const SPAWN = new THREE.Vector3(0, 0.95, 14); // la tête, sur la place, face au ring
 const SIZE = 154, HEIGHT = 51; // la ville va de -154 à 154 m

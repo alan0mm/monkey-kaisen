@@ -246,7 +246,7 @@ export class Computer {
 
   // le menu des personnages : trois cartes, celle choisie avec les flèches est encadrée
   drawMenu(g, write) {
-    const list = this.characters(), w = 270, gap = 34, x0 = 512 - (list.length * w + (list.length - 1) * gap) / 2;
+    const list = this.characters(), w = 214, gap = 20, x0 = 512 - (list.length * w + (list.length - 1) * gap) / 2;
     write('CHOISIS TON PERSONNAGE', 66, 44, '#ffffff', 800);
     list.forEach((c, i) => {
       const x = x0 + i * (w + gap), chosen = i === this.menu, top = chosen ? 104 : 116, cx = x + w / 2;
@@ -257,14 +257,15 @@ export class Computer {
       g.fillStyle = '#c9a185'; g.beginPath(); g.ellipse(cx, top + 124, 36, 28, 0, 0, Math.PI * 2); g.fill();
       g.fillStyle = '#1a1210'; for (const s of [-1, 1]) { g.beginPath(); g.arc(cx + s * 16, top + 112, 6, 0, Math.PI * 2); g.fill(); }
       g.fillStyle = c.hair; g.beginPath(); g.ellipse(cx, top + 70, 62, c.tall ?? 30, 0, Math.PI, Math.PI * 2); g.fill();
+      if (c.tail) { g.beginPath(); g.ellipse(cx + 58, top + 70, 16, 36, 0.5, 0, Math.PI * 2); g.fill(); g.strokeStyle = '#1a1210'; g.lineWidth = 3; for (const s of [-1, 1]) { g.beginPath(); g.arc(cx + s * 16, top + 112, 12, 0, Math.PI * 2); g.stroke(); } }
       if (c.crest) { g.beginPath(); g.ellipse(cx + 6, top + 44, 40, 26, -0.25, 0, Math.PI * 2); g.fill(); }
-      g.fillStyle = '#ffffff'; g.font = '800 40px system-ui, sans-serif'; g.fillText(c.name, cx, top + 206);
-      g.fillStyle = '#b9b4cc'; g.font = '500 25px system-ui, sans-serif'; g.fillText(c.power, cx, top + 246);
+      g.fillStyle = '#ffffff'; g.font = '800 38px system-ui, sans-serif'; g.fillText(c.name, cx, top + 206);
+      g.fillStyle = '#b9b4cc'; g.font = '500 24px system-ui, sans-serif'; g.fillText(c.power, cx, top + 246);
       if (c.on) { g.fillStyle = '#69db7c'; g.font = '800 24px system-ui, sans-serif'; g.fillText('✔ ÉQUIPÉ', cx, top + 280); }
     });
     // les flèches de chaque côté
     g.fillStyle = '#9b5cff';
-    for (const k of [-1, 1]) { const x = 512 + k * 492; g.beginPath(); g.moveTo(x, 260); g.lineTo(x - k * 26, 232); g.lineTo(x - k * 26, 288); g.fill(); }
+    for (const k of [-1, 1]) { const x = 512 + k * 498; g.beginPath(); g.moveTo(x, 260); g.lineTo(x - k * 26, 232); g.lineTo(x - k * 26, 288); g.fill(); }
     write(this.message || '◀ ▶ : choisir      ENTRÉE : équiper ou enlever      OPTION 1 : fermer', 462, 28, this.message ? '#ffc078' : '#d8d3ea', 600);
     write('On ne peut avoir qu’un seul personnage à la fois', 512, 24, '#857fa0', 500);
     this.drawMic(g);

@@ -23,12 +23,18 @@ Sur la place, à droite du départ, il y a un PC. Tape un code (6 lettres ou chi
 
 ## Personnages
 
-Au PC, OPTION 1 ouvre le menu des personnages : les flèches ◀ ▶ pour choisir (Mob, Yuji, Hakari), ENTRÉE pour l'équiper ou l'enlever. Un seul à la fois.
+Au PC, OPTION 1 ouvre le menu des personnages : les flèches ◀ ▶ pour choisir (Mob, Yuji, Maki, Hakari), ENTRÉE pour l'équiper ou l'enlever. Un seul à la fois.
 
 ## Personnage : Hakari
 
 - Les portes (attente 12 s, affichée au-dessus de la main gauche) : claquer des mains devant soi. Deux portes de train sortent du sol de chaque côté de l'adversaire visé et se referment sur lui : 2 coups s'il est encore entre elles. Au clavier : A.
 - La boule (attente 4 s, au-dessus de la main droite) : un coup sec du poignet droit lance une petite boule d'énergie : 1 coup. Au clavier : F.
+
+## Personnage : Maki
+
+Plus rapide que les autres. Cheveux vert foncé en queue de cheval, lunettes.
+- Le sabre (attente 10 s, au-dessus de la main droite) : rangé sur une hanche. En VR, grip près de la hanche pour le prendre ; lâcher le grip le range sur la hanche la plus proche. Planter quelqu'un : 1 coup, jamais de K.O. Au clavier : G pour le sortir ou le ranger, clic pour planter.
+- La téléportation (attente 5 s, au-dessus de la main gauche) : A, puis un coup de poing fermé dans le vide. On part là où on regarde ; joueurs, voitures et arbres sur le chemin sont frappés et poussés. Au clavier : A.
 
 ## Chat vocal
 
@@ -75,6 +81,7 @@ Un joueur qui percute un mur assez vite y laisse un vrai trou : lancé, porté e
 - `pc.js` + `clavier.glb` : le PC de la place et son clavier
 - `voix.js` : le chat vocal
 - `hakari.js` : le personnage Hakari (portes et boule)
+- `maki.js` : le personnage Maki (sabre et téléportation)
 - `joueurs.js` + `net.js` : le multijoueur avec [PeerJS](https://peerjs.com)
 - `bagarre.js` : coups, K.O., ramassage ; `ragdoll.js` : le corps tout mou
 - `telekinesie.js` : la télékinésie, les arbres qui bougent, les dégâts des voitures

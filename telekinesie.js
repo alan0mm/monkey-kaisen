@@ -337,6 +337,9 @@ export class Telekinesis {
     const shapes = hands.map(position => ({ position, quaternion: new THREE.Quaternion(), scale: V(0.15, 0.15, 0.15) }));
     for (const t of this.things) {
       if (t.mode !== 'held' && t.mode !== 'fly') continue;
+      // seulement ce que Mob a pris (pas ce que la téléportation de Maki a poussé)
+      const psy = t.owner === this.players.net.myId ? this.equipped : [2, 3].includes(this.players.others.get(t.owner)?.target.e);
+      if (!psy) continue;
       shapes.push({ position: this.centerOf(t), quaternion: t.group.quaternion, scale: t.size });
     }
     this.players.others.forEach(o => { if (o.gorilla && o.target.k?.[3]) shapes.push({ position: o.head.clone().add(V(0, -0.2, 0)), quaternion: o.body, scale: V(0.45, 0.55, 0.45) }); });
