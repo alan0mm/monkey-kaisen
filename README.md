@@ -8,7 +8,7 @@ Jeu WebXR dans une ville, pour tester la locomotion de [GorillaLocomotion](https
 | Sauter | frapper fort avec les deux mains | Espace |
 | Grimper | appuyer sur le mur et tirer vers le bas | face au mur, regarder en haut et avancer |
 | Tourner | stick droit | souris (clic pour la capturer) |
-| Retour au départ | A / X (X seulement avec un personnage) | R |
+| Retour au départ | plus de bouton (à la mort, ou en tombant de la ville) | plus de touche |
 | Plier les doigts | gâchette, grip, B / Y | |
 | Taper un joueur | donner un vrai coup avec la main | clic (souris capturée) |
 | Ramasser un joueur K.O. | grip près de son corps | E |
@@ -33,8 +33,8 @@ Au PC, OPTION 1 ouvre le menu des personnages : les flèches ◀ ▶ pour choisi
 ## Personnage : Maki
 
 Plus rapide que les autres. Cheveux vert foncé en queue de cheval, lunettes.
-- Le sabre (attente 10 s, au-dessus de la main droite) : rangé sur une hanche. En VR, grip près de la hanche pour le prendre ; lâcher le grip le range sur la hanche la plus proche. Planter quelqu'un (un coup vers la pointe) : 1 coup, jamais de K.O. ; il reste collé au sabre là où il a été planté, sans pouvoir rien faire, pendant 10 s, jusqu'à ce que quelqu'un le tape (il est propulsé) ou que Maki range son sabre. Au clavier : G pour le sortir ou le ranger, clic pour planter.
-- La téléportation (attente 5 s, au-dessus de la main gauche) : A, puis un coup de poing fermé dans le vide. On part là où on regarde ; joueurs, voitures et arbres sur le chemin sont frappés et poussés. Au clavier : A.
+- Le sabre (attente 10 s, au-dessus de la main droite) : rangé sur une hanche. En VR, grip près de la hanche pour le prendre ; lâcher le grip le range sur la hanche la plus proche. Planter quelqu'un (un coup vers la pointe) : 1 coup, jamais de K.O. ; il reste collé au sabre là où il a été planté, sans pouvoir rien faire, pendant 10 s, jusqu'à ce que quelqu'un le tape (il est propulsé), que Maki range son sabre, ou le jette d'un coup de sabre rapide dans le vide. Au clavier : G pour le sortir ou le ranger, clic pour planter, clic encore pour le jeter.
+- La téléportation (attente 5 s, au-dessus de la main gauche) : A, puis un coup de la main droite, poing fermé, dans le vide. On part là où on regarde ; joueurs, voitures et arbres sur le chemin sont frappés et poussés. Au clavier : A.
 
 ## Chat vocal
 
@@ -61,19 +61,19 @@ L'éclair noir : appuyer sur A pile au moment où le poing touche quelqu'un (0,3
 La télékinésie, une seule compétence avec 25 s d'attente, sur A :
 - visée sur un joueur, main poussée en avant : il est projeté (et casse le mur qu'il percute) ;
 - visée sur un joueur, main ramenée vers soi : il est attiré et tenu en l'air devant soi ; lâcher A le lance ;
-- visée sur une voiture ou un des arbres de la place : on la soulève ; lâcher A la lance, avec l'élan de la main. Elle casse les murs, puis revient à sa place au bout de 20 s.
+- visée sur une voiture ou un arbre : on la soulève ; lâcher A la lance, avec l'élan de la main. Elle casse les murs, puis revient à sa place au bout de 20 s.
 Une aura violette entoure la main et ce qui est tenu. Tout le monde voit les mêmes objets bouger.
 
 Se faire écraser par une voiture (qui roule ou qui est lancée) compte pour 2 coups. Réglages en haut de `telekinesie.js`.
 
 ## Destruction
 
-Un joueur qui percute un mur assez vite y laisse un vrai trou : lancé, porté et cogné contre le mur, ou tapé alors qu'il est juste devant. Plus le choc est fort, plus le trou est grand, et on peut passer au travers des murs fins. Les sols se fissurent mais ne se percent pas ; arbres, poteaux, voitures et PC restent entiers. Toute la salle voit les mêmes trous, même ceux qui arrivent après ; au-delà de 60, les plus vieux se réparent. Changer de salle remet la ville à neuf. Réglages en haut de `destruction.js` (taille, durée des débris) et de `ragdoll.js` (`CRASH_SPEED`).
+Un joueur qui percute un mur assez vite y laisse un vrai trou : lancé, porté et cogné contre le mur, ou tapé alors qu'il est juste devant. Plus le choc est fort, plus le trou est grand, et on peut passer au travers. Les murs, les vitres et les clôtures se coupent en blocs carrés, qui tombent en cubes de la même couleur. Les sols se fissurent mais ne se percent pas ; arbres, poteaux, voitures et PC restent entiers. Toute la salle voit les mêmes trous, même ceux qui arrivent après ; au-delà de 60, les plus vieux se réparent. Changer de salle remet la ville à neuf. Réglages en haut de `destruction.js` (taille, durée des débris) et de `ragdoll.js` (`CRASH_SPEED`).
 
 ## Fichiers
 
 - `locomotion.js` : portage de `Player.cs` et collisions. La vitesse se règle dans `SPEEDS.rapide` (`maxJumpSpeed`, `jumpMultiplier`).
-- `ville.glb` : la ville, faite dans Blender ; `ville-collisions.js` : ses collisions
+- `ville-blocs.js` : la ville « Monkey Kaizen 2 », faite dans Blender, sous forme de blocs ; `ville.js` : son dessin, et la découpe des blocs
 - `voitures.js` : les voitures qui roulent, les mêmes pour toute la salle
 - `affichage.js` : barre de K.O., vies, message de mort
 - `world.js` : charge la ville, ciel, lumière, collisions
@@ -86,7 +86,7 @@ Un joueur qui percute un mur assez vite y laisse un vrai trou : lancé, porté e
 - `bagarre.js` : coups, K.O., ramassage ; `ragdoll.js` : le corps tout mou
 - `telekinesie.js` : la télékinésie, les arbres qui bougent, les dégâts des voitures
 - `pouvoir.js` : poings bleus et éclair noir ; `costume.js` : les tenues des personnages
-- `destruction.js` : trous dans les murs, débris, poussière, fissures
+- `destruction.js` : trous carrés dans les murs, cubes qui tombent, poussière, fissures
 - `main.js` : VR, clavier, boucle
 
 En local : `py -m http.server 8123`, puis http://localhost:8123. Sur un casque, la VR exige une adresse en https.

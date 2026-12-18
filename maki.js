@@ -2,8 +2,8 @@
 // - Le sabre : rangé sur la hanche gauche ou droite. En VR on le prend avec le grip près de la hanche, on le range
 //   en lâchant le grip (il va sur la hanche la plus proche). Planter quelqu'un (un coup vers la pointe, avec le bout de
 //   la lame) : 1 coup, jamais de K.O. ; il reste collé au sabre, sans pouvoir rien faire, 10 s ou jusqu'à ce qu'on le tape.
-//   Puis 10 s d'attente.
-// - La téléportation : A, puis un coup de poing dans le vide (poing fermé). On part là où on regarde, et tout ce qui
+//   Un coup de sabre rapide dans le vide le jette. Puis 10 s d'attente.
+// - La téléportation : A, puis un coup de la main droite dans le vide (poing fermé). On part là où on regarde, et tout ce qui
 //   est sur le chemin est frappé et poussé : joueurs, voitures, arbres.
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
@@ -12,6 +12,7 @@ export const STAB_COOLDOWN = 10;  // attente entre deux coups de sabre (s)
 export const DASH_COOLDOWN = 5;   // attente entre deux téléportations (s)
 const DASH = 9, DASH_HIT = 1.3, DASH_PUSH = 9, ARMED = 0.6, DASH_PUNCH = 2.2; // distance, largeur du passage, poussée ; A reste prêt ce temps ; vitesse du coup (m/s)
 const STAB_SPEED = 2.2, STAB_RADIUS = 0.27, DRAW_REACH = 0.32;
+const FLING_SPEED = 5, FLING_AFTER = 0.5, FLING_MAX = 16; // jeter celui qui est planté : vitesse du coup (m/s), pas tout de suite après l'avoir planté (s)
 const THRUST = 0.6;    // le coup doit aller vers la pointe : 1 tout droit, 0 de côté
 const POINT_PART = 0.5; // seule la moitié de la lame côté pointe plante
 const BLADE = 0.85, GUARD = 0.07, GRIP = 0.2; // la lame, puis la garde et la poignée, dans le repère du sabre (lame vers -Z)
@@ -36,9 +37,9 @@ export function hipPose(gorilla, head, headQuat, side) {
 
 export class Maki {
   // teleport(tête) ; onStab(), onDash(), onDraw(rangé) : sons et vibrations
-  constructor({ scene, physics, players, fight, tk, teleport, onStab, onDash, onDraw }) {
-    Object.assign(this, { scene, physics, players, fight, tk, teleport, onStab, onDash, onDraw,
-      equipped: false, place: 1, stabReady: 0, dashReady: 0, armedUntil: 0, lastTip: null, lastHead: null, me: null, lines: [], swords: new Map() });
+  constructor({ scene, physics, players, fight, tk, teleport, onStab, onDash, onDraw, onFling }) {
+    Object.assign(this, { scene, physics, players, fight, tk, teleport, onStab, onDash, onDraw, onFling,
+      equipped: false, place: 1, stabReady: 0, stabAt: -9, onBlade: null, dashReady: 0, armedUntil: 0, lastTip: null, lastHead: null, me: null, lines: [], swords: new Map() });
     this.mine = makeSword();
     this.mine.visible = false;
     scene.add(this.mine);
@@ -72,6 +73,24 @@ export class Maki {
     const hips = this.hips();
     this.place = hips && at.distanceTo(hips[0].p) < at.distanceTo(hips[1].p) ? 0 : 1;
     this.onDraw?.(true);
+    return true;
+  }
+
+  // celui qui est planté sur ma lame, ou null (juste après le coup, le réseau ne l'a pas encore dit)
+  get victim() {
+    const v = this.onBlade, other = v && this.players.others.get(v.id);
+    if (!other || this.inHand < 0 || (other.target.j?.[0] !== this.players.net.myId && now() - v.since > 1)) this.onBlade = null;
+    return this.onBlade;
+  }
+
+  // jette celui qui est planté
+  fling(velocity) {
+    if (!this.victim) return false;
+    const { id } = this.victim;
+    this.players.net.send({ t: 'drop', to: id, v: round(velocity.clampLength(0, FLING_MAX)) });
+    this.fight.lastPunch.set(id, now());
+    this.onBlade = null;
+    this.onFling?.();
     return true;
   }
 
@@ -157,7 +176,7 @@ export class Maki {
     return sword ? bladePoint(sword, s).add(V(x, y, z)) : null;
   }
 
-  reset() { this.lines = []; this.stabReady = this.dashReady = this.armedUntil = 0; this.place = 1; }
+  reset() { this.lines = []; this.stabReady = this.dashReady = this.armedUntil = 0; this.place = 1; this.onBlade = null; }
 
   // le sabre en monde : place (0..3), et la pose du singe (head, headQuat, hands)
   poseOf(place, gorilla, head, headQuat, hands) {
@@ -196,8 +215,18 @@ export class Maki {
     const forward = V(0, 0, -1).applyQuaternion(pose.q), guard = pose.p.clone().addScaledVector(forward, GUARD), tip = guard.clone().addScaledVector(forward, BLADE);
     const last = this.lastTip;
     this.lastTip = tip.clone();
-    if (!last || this.stabWait || !this.lastHead) return;
+    if (!last || !this.lastHead) return;
     const move = tip.clone().sub(last).sub(head.clone().sub(this.lastHead));
+    if (move.length() > 1) return; // téléportation
+    // la vraie manette par rapport à la tête (la main du singe, elle, peut rester bloquée contre le sol)
+    const t = now(), P = this.fight.player, rel = P.hands[this.inHand].local.clone().sub(P.headLocal).applyAxisAngle(V(0, 1, 0), P.yaw).addScaledVector(forward, GUARD + BLADE);
+    this.recent = (this.recent ?? []).filter(r => t - r.t < 0.08).concat({ t, rel });
+    if (this.victim) { // quelqu'un est planté : un coup rapide dans le vide le jette
+      const old = this.recent[0], span = t - old.t, swing = rel.clone().sub(old.rel).divideScalar(Math.max(span, 1e-3));
+      if (t - this.victim.since > FLING_AFTER && span > 0.04 && swing.length() > FLING_SPEED) this.fling(swing.multiplyScalar(2.2).add(V(0, 2, 0)));
+      return;
+    }
+    if (this.stabWait) return;
     if (move.dot(forward) / dt < STAB_SPEED || move.length() > 1 || move.clone().normalize().dot(forward) < THRUST) return;
     const p = V(0, 0, 0), near = V(0, 0, 0);
     for (const [id, o] of this.players.others) {
@@ -212,6 +241,8 @@ export class Maki {
         const push = forward.clone().clampLength(0, 1);
         this.players.net.send({ t: 'mk', k: 0, to: id, d: round(push), p: round(p), s: Math.round(along * 100) / 100, o: round(o.head.clone().sub(p).clampLength(0, 0.9)) });
         this.fight.seen.set(id, now());
+        this.stabAt = now();
+        this.onBlade = { id, since: now() };
         this.slash(p);
         this.onStab?.();
         return;

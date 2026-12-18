@@ -4,7 +4,7 @@ import * as THREE from 'three';
 import { Ragdoll, grabPoints } from './ragdoll.js?v=4';
 import { FLASH_HITS, isBehind } from './pouvoir.js?v=1';
 import { CLOSE_AT, DOOR_HITS, DOOR_CATCH } from './hakari.js?v=2';
-import { bladePoint } from './maki.js?v=2';
+import { bladePoint } from './maki.js?v=3';
 
 export const HITS_TO_KO = 5;  // nombre de coups avant de tomber
 export const LIVES = 5;       // nombre de K.O. avant de mourir
@@ -19,6 +19,7 @@ const HIT_RADIUS = 0.25, COOLDOWN = 0.35, BODY_LENGTH = 0.4;
 const REACH = 4;              // au-delà, un coup ou une prise reçus ne comptent pas (m, avec de la marge pour le réseau)
 const WALL_REACH = 0.9, WALL_PUNCH = 2.5, CRASH_EVERY = 0.5; // un coup casse le mur juste derrière (m), s'il est assez fort (m/s) ; délai entre deux trous (s)
 const PIN_TIME = 10;          // planté par le sabre de Maki : collé à la lame ce temps, sauf si on le tape (s)
+const FLUNG_TIME = 2.5, FLUNG_MAX = 16; // jeté du sabre par un coup dans le vide : au sol ce temps (s), vitesse maximale (m/s)
 const MAX_THROW = 12, THROW_BOOST = 2; // un lancer en VR va deux fois plus vite que la main
 
 const V = (x, y, z) => new THREE.Vector3(x, y, z);
@@ -82,6 +83,10 @@ export class Fight {
     else if (m.t === 'grab' && close && this.ragdoll && !other.target.k && (!this.holder || this.holder.id === m.from)) {
       this.holder = { id: m.from, hand: m.i, point: m.p };
       this.ragdoll.grab(m.p);
+    } else if (m.t === 'drop' && this.pinned?.by === m.from) { // jeté du sabre
+      this.unpin();
+      this.fall(V(0, 0, 0), FLUNG_TIME);
+      this.ragdoll.throw(V(...m.v).clampLength(0, FLUNG_MAX));
     } else if (m.t === 'drop' && this.holder?.id === m.from) this.freed(V(...m.v).clampLength(0, this.holder.psy ? 18 : MAX_THROW));
   }
 
@@ -162,6 +167,7 @@ export class Fight {
   fall(push, time) {
     const gorilla = this.gorilla();
     this.release(0); this.release(1);
+    this.pinned = null;
     const [head, headQuat, hands] = this.livePose();
     const { neck, bodyQuat } = gorilla.bodyFromHead(head, headQuat);
     this.ragdoll = new Ragdoll(this.physics, gorilla.neckToEyes, { neck, bodyQuat, hands: hands.map(h => h.position),

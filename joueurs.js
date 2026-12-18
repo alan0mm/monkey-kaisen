@@ -2,7 +2,7 @@
 import * as THREE from 'three';
 import { createNet } from './net.js';
 import { grabPoints } from './ragdoll.js?v=4';
-import { Destruction } from './destruction.js?v=1';
+import { Destruction } from './destruction.js?v=2';
 
 const SEND_EVERY = 50, TIMEOUT = 6000, MAX_PLAYERS = 8, LIMIT = 400;
 const now = () => performance.now();
@@ -29,7 +29,7 @@ const validEvent = m => isId(m.to) && (m.t === 'hit' ? numbers(m.d, 3, 10) && (m
 // la destruction : un mur vient de casser (tout le monde), ou tous les trous de la salle (de l'hôte, à l'arrivée)
 const validBoom = m => m.t === 'boom' && Destruction.valid(m);
 // la télékinésie : un objet (voiture, arbre) bouge ; s : 1 tenu, 2 lancé, 3 posé
-const validTk = m => m.t === 'tk' && index(m.o, 64) && numbers(m.p, 3, LIMIT) && numbers(m.q, 4, 1.01) && Number.isInteger(m.s) && m.s >= 1 && m.s <= 3;
+const validTk = m => m.t === 'tk' && index(m.o, 256) && numbers(m.p, 3, LIMIT) && numbers(m.q, 4, 1.01) && Number.isInteger(m.s) && m.s >= 1 && m.s <= 3;
 // Hakari : 0 une boule part (p, d), 1 elle touche quelqu'un (to, d, p), 2 des portes (p, a, et to s'il y a une cible)
 const validHk = m => m.t === 'hk' && index(m.k, 3) && numbers(m.p, 3, LIMIT) && (m.to === undefined || isId(m.to))
   && (m.k === 2 ? Number.isFinite(m.a) && Math.abs(m.a) < 7 : numbers(m.d, 3, 30)) && (m.k !== 1 || isId(m.to));

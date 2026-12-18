@@ -5,6 +5,7 @@
 // Celui qui tient un objet le fait bouger et l'envoie aux autres 20 fois par seconde.
 import * as THREE from 'three';
 import { PhysicsWorld } from './locomotion.js';
+import { Quads, MATERIALS } from './ville.js?v=1';
 
 export const TK_COOLDOWN = 25;
 const PLAYER_RANGE = 14, PLAYER_CONE = 0.45;  // m, rad
@@ -16,59 +17,53 @@ const V = (x, y, z) => new THREE.Vector3(x, y, z);
 const now = () => performance.now() / 1000;
 const round = (a, k = 100) => a.toArray().map(x => Math.round(x * k) / k);
 
-// --- Les arbres : on les sort des collisions de la ville, comme les voitures ---
-export function splitTrees(all) {
-  const trees = all.filter(s => s[0] === 's' && s[4] > 2).map(([, x, y, z, r]) => ({ x, z, crown: { y, r }, trunk: null }));
-  const solids = all.filter(s => {
-    const tree = trees.find(t => Math.abs(t.x - s[1]) < 0.01 && Math.abs(t.z - s[3]) < 0.01);
-    if (!tree) return true;
-    if (s[0] === 's') return false;
-    if (s[0] === 'c' && s.length === 6 && !tree.trunk) { tree.trunk = { y: s[2], r: s[4], h: s[5] }; return false; }
-    return true; // le carré d'herbe reste
-  });
-  return { solids, trees: trees.filter(t => t.trunk) };
-}
-
+// --- Les arbres : des blocs tournés. Ils sont dessinés ensemble, par pâté de maisons ;
+// celui qu'on arrache est effacé de l'ensemble et devient un objet à part ---
 export class Trees {
-  constructor(planted) {
-    const maker = new PhysicsWorld();
-    this.list = planted.map(({ x, z, trunk, crown }) => {
-      const base = trunk.y - trunk.h, group = new THREE.Group();
+  constructor(planted, scene) {
+    const maker = new PhysicsWorld(), chunks = new Map();
+    this.list = planted.map(([x, base, z, blocks]) => {
+      const group = new THREE.Group();
       group.position.set(x, base, z);
-      const part = (shape, offset) => ({ offset, c: Object.assign(maker.add({ ...shape, pos: group.position.clone().add(offset) }), { box: new THREE.Box3(), moving: true }) });
-      const parts = [part({ type: 'cyl', radius: trunk.r, halfHeight: trunk.h }, V(0, trunk.h, 0)), part({ type: 'sphere', radius: crown.r }, V(0, crown.y - base, 0))];
-      parts.forEach(({ c }) => c.box.setFromCenterAndSize(c.pos, V(1, 1, 1).multiplyScalar(c.bound * 2)));
-      return { x, z, base, group, parts, height: crown.y + crown.r - base, crown };
+      const list = blocks.map(([color, a, b, c, hx, hy, hz, ...q]) => ({ color, at: V(a, b, c), half: [hx, hy, hz], quat: new THREE.Quaternion(...q) }));
+      const bark = list[0].color, leaves = list.filter(b => b.color !== bark);
+      const reach = b => [0, 1, 2].reduce((sum, k) => sum + Math.abs(V(0, 0, 0).setComponent(k, b.half[k]).applyQuaternion(b.quat).y), 0);
+      const top = Math.max(...list.map(b => b.at.y + reach(b))), crown = leaves.reduce((sum, b) => sum + b.at.y, 0) / Math.max(1, leaves.length) || top;
+      // collisions : le tronc et le feuillage (pas les branches)
+      const parts = [list[0], ...leaves].map(b => {
+        const c = Object.assign(maker.add({ type: 'box', pos: group.position.clone().add(b.at), half: V(...b.half), quat: b.quat }), { box: new THREE.Box3(), moving: true });
+        c.box.setFromCenterAndSize(c.pos, V(2, 2, 2).multiplyScalar(c.bound));
+        return { c, offset: b.at, quat: b.quat };
+      });
+      const tree = { x, z, base, group, parts, blocks: list, height: top, crown: { y: base + crown, r: 2.2 } };
+      const key = `${Math.round(x / 60)},${Math.round(z / 60)}`;
+      if (!chunks.has(key)) chunks.set(key, []);
+      chunks.get(key).push(tree);
+      return tree;
     });
-    this.solids = this.list.flatMap(t => t.parts.map(p => p.c));
-  }
-
-  // retire les arbres des objets de la ville et en fait des objets à part
-  detach(meshes, scene, material) {
-    for (const tree of this.list) {
-      const data = { position: [], normal: [], color: [] };
-      for (const mesh of meshes) {
-        const { index, attributes } = mesh.geometry, { position } = attributes, kept = [];
-        const inside = v => position.getY(v) > tree.base + 0.1 && position.getY(v) < tree.base + tree.height + 0.3
-          && Math.hypot(position.getX(v) - tree.x, position.getZ(v) - tree.z) < tree.crown.r + 0.4;
-        for (let t = 0; t < index.count; t += 3) {
-          const corners = [0, 1, 2].map(k => index.getX(t + k));
-          if (!corners.every(inside)) { kept.push(...corners); continue; }
-          for (const v of corners) for (const name of ['position', 'normal', 'color']) {
-            const a = attributes[name];
-            data[name].push(a.getX(v), a.getY(v), a.getZ(v));
-          }
-        }
-        mesh.geometry.setIndex(kept);
-      }
-      const geometry = new THREE.BufferGeometry();
-      for (const [name, values] of Object.entries(data)) geometry.setAttribute(name, new THREE.Float32BufferAttribute(values, 3));
-      geometry.translate(-tree.x, -tree.base, -tree.z);
-      const mesh = new THREE.Mesh(geometry, material);
+    const write = (out, tree, origin) => tree.blocks.forEach(b => out.turned(b.at.clone().add(origin), b.half, b.quat, b.color));
+    for (const trees of chunks.values()) {
+      const out = new Quads(trees.reduce((sum, t) => sum + t.blocks.length * 6, 0));
+      for (const tree of trees) { tree.from = out.count * 6; write(out, tree, tree.group.position); tree.to = out.count * 6; }
+      const mesh = new THREE.Mesh(out.geometry(), MATERIALS.mat);
       mesh.castShadow = mesh.receiveShadow = true;
-      tree.group.add(mesh);
-      scene.add(tree.group);
+      scene.add(mesh);
+      for (const tree of trees) {
+        const { index } = mesh.geometry, whole = index.array.slice(tree.from, tree.to);
+        tree.lift = up => { // arraché : dessiné à part
+          if (up && !tree.group.children.length) {
+            const own = new Quads(tree.blocks.length * 6);
+            write(own, tree, V(0, 0, 0));
+            tree.group.add(new THREE.Mesh(own.geometry(), MATERIALS.mat));
+            scene.add(tree.group);
+          }
+          tree.group.visible = up;
+          if (up) index.array.fill(0, tree.from, tree.to); else index.array.set(whole, tree.from);
+          index.needsUpdate = true;
+        };
+      }
     }
+    this.solids = this.list.flatMap(t => t.parts.map(p => p.c));
   }
 }
 
@@ -132,8 +127,8 @@ export class Telekinesis {
       balls: [-0.75, 0.75].flatMap(x => [-1.95, 1.95].flatMap(z => [0.3, 1.0].map(y => ({ o: V(x, y, z), r: 0.22 }))))
         .concat([-0.7, 0.7].flatMap(x => [-1, 1].map(z => ({ o: V(x, 1.65, z + 0.2), r: 0.15 })))),
     })).concat(trees.list.map(tree => ({
-      kind: 'tree', tree, group: tree.group, center: V(0, tree.height * 0.55, 0), size: V(tree.crown.r * 1.2, tree.height * 0.6, tree.crown.r * 1.2),
-      radius: tree.height, holdAt: 6, parts: tree.parts.map(({ c, offset }) => ({ c, offset })),
+      kind: 'tree', tree, group: tree.group, center: V(0, tree.height * 0.55, 0), size: V(tree.crown.r * 1.3, tree.height * 0.6, tree.crown.r * 1.3),
+      radius: tree.height, holdAt: 6, parts: tree.parts,
       balls: [{ o: V(0, 0.3, 0), r: 0.3 }, { o: V(0, tree.crown.y - tree.base, 0), r: tree.crown.r * 0.9 }],
     })));
     this.things.forEach((t, i) => Object.assign(t, { id: i, mode: null, owner: null, velocity: V(0, 0, 0), spin: V(0, 0, 0), last: t.group.position.clone(), restAt: 0, heard: 0, target: null, hitAt: 0 }));
@@ -199,7 +194,7 @@ export class Telekinesis {
 
   // l'objet quitte sa route ou sa place
   take(t) {
-    if (t.car) t.car.taken = true;
+    if (t.car) t.car.taken = true; else if (!t.mode) t.tree.lift(true);
     t.owner = this.players.net.myId;
     t.spin.set(0, 0, 0);
     t.velocity.copy(t.car?.velocity ?? V(0, 0, 0));
@@ -209,7 +204,7 @@ export class Telekinesis {
     t.mode = t.owner = t.target = null;
     t.group.quaternion.identity();
     if (t.car) t.car.taken = false;
-    else { t.group.position.set(t.tree.x, t.tree.base, t.tree.z); this.place(t); }
+    else { t.group.position.set(t.tree.x, t.tree.base, t.tree.z); this.place(t); t.tree.lift(false); }
     this.onChange?.();
   }
 
@@ -258,9 +253,11 @@ export class Telekinesis {
 
   // place les blocs de collision sur l'objet
   place(t) {
-    const { position, quaternion } = t.group;
-    for (const { c, offset } of t.parts) {
+    const { position, quaternion: whole } = t.group, quaternion = new THREE.Quaternion();
+    for (const { c, offset, quat } of t.parts) {
+      quaternion.copy(whole);
       c.pos.copy(offset).applyQuaternion(quaternion).add(position);
+      if (quat) quaternion.multiply(quat);
       c.ax.set(1, 0, 0).applyQuaternion(quaternion); c.ay.set(0, 1, 0).applyQuaternion(quaternion); c.az.set(0, 0, 1).applyQuaternion(quaternion);
       c.box.setFromCenterAndSize(c.pos, V(2, 2, 2).multiplyScalar(c.bound));
     }
@@ -342,7 +339,7 @@ export class Telekinesis {
       if (!psy) continue;
       shapes.push({ position: this.centerOf(t), quaternion: t.group.quaternion, scale: t.size });
     }
-    this.players.others.forEach(o => { if (o.gorilla && o.target.k?.[3]) shapes.push({ position: o.head.clone().add(V(0, -0.2, 0)), quaternion: o.body, scale: V(0.45, 0.55, 0.45) }); });
+    this.players.others.forEach(o => { if (o.gorilla && o.target.k?.[3] === 1) shapes.push({ position: o.head.clone().add(V(0, -0.2, 0)), quaternion: o.body, scale: V(0.45, 0.55, 0.45) }); });
     if (this.fight.holder?.psy && this.fight.ragdoll) shapes.push({ position: this.fight.ragdoll.p[1].clone(), quaternion: new THREE.Quaternion(), scale: V(0.45, 0.55, 0.45) });
     this.aura.draw(dt, shapes);
   }

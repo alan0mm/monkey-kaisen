@@ -1,35 +1,16 @@
-// Les voitures de la ville : elles sont détachées de ville.glb puis roulent dans les rues.
+// Les voitures de la ville : elles roulent dans les rues.
 // Leur position ne dépend que de l'heure : tous les joueurs d'une salle les voient au même endroit.
 import * as THREE from 'three';
 import { PhysicsWorld } from './locomotion.js';
+import { Quads, MATERIALS, colorOf, isGlass } from './ville.js?v=1';
 
 const SPEED = 7;             // m/s
-const BLOCK = 58;            // distance entre deux pâtés de maisons
-const LANE = 25.5;           // du centre d'un pâté de maisons à la voie qui en fait le tour
-const OUTSIDE = 149.5;       // la voie qui fait le tour de toute la ville
-const CORNER = 5;            // rayon des virages
+const BLOCK = 60;            // distance entre deux pâtés de maisons
+const LANE = 26.8;           // du centre d'un pâté de maisons à la voie qui en fait le tour
+const OUTSIDE = 153.2;       // la voie qui fait le tour de toute la ville
+const CORNER = 4;            // rayon des virages
 const V = (x, y, z) => new THREE.Vector3(x, y, z);
-const BODY = [V(0.95, 0.4, 2.2), V(2.2, 0.4, 0.95)]; // la carrosserie dans ville-collisions.js, dans les deux sens
-
-const same = (v, half) => Math.abs(v[0] - half.x) < 0.01 && Math.abs(v[1] - half.y) < 0.01 && Math.abs(v[2] - half.z) < 0.01;
-
-// Sépare les voitures garées du reste des collisions : { solids: le reste, parked: [{ x, z, turned, yaw }] }
-export function splitCars(all) {
-  const parked = [];
-  for (const [type, x, , z, ...v] of all) {
-    const turned = type === 'b' ? BODY.findIndex(half => same(v, half)) : -1;
-    if (turned >= 0) parked.push({ x, z, turned, yaw: 0 });
-  }
-  const solids = all.filter(([type, x, y, z, ...v]) => {
-    const car = y < 1.6 && v[0] < 2.3 && parked.find(c => inside(c, x, z));
-    if (!car) return true;
-    // la cabine est décalée vers l'arrière : elle donne le sens de la voiture
-    if (type === 'b' && y > 1.2) car.yaw = Math.atan2(x - car.x, z - car.z);
-    return false;
-  });
-  return { solids, parked };
-}
-const inside = (c, x, z) => Math.abs(x - c.x) < (c.turned ? 2.35 : 1.15) && Math.abs(z - c.z) < (c.turned ? 1.15 : 2.35);
+const GLASS_RANGE = 60;      // les vitres des voitures sont cachées plus loin (m)
 
 // Position et direction à la distance s sur un carré aux coins arrondis.
 // right = true : le carré est à droite de la voiture (tour d'un pâté de maisons).
@@ -52,61 +33,60 @@ function onLoop(s, half, right, out) {
 }
 const loopLength = half => 8 * (half - CORNER) + 2 * Math.PI * CORNER;
 
-// 22 trajets qui ne se croisent jamais : chacun sur sa voie
+// Des trajets qui ne se croisent jamais : quatre voitures autour de la ville, deux autour de chaque pâté de maisons
 function makeRoutes(count) {
   const routes = [];
-  for (let i = 0; i < 6; i++) routes.push({ x: 0, z: 0, half: OUTSIDE, right: false, start: i / 6 });
-  routes.push({ x: 0, z: 0, half: LANE, right: true, start: 0.1 }, { x: 0, z: 0, half: LANE, right: true, start: 0.6 });
-  const blocks = [[-1, 0], [1, 0], [0, -1], [0, 1], [-1, -1], [1, 1], [-1, 1], [1, -1], [2, 0], [-2, 0], [0, 2], [0, -2], [2, 2], [-2, -2], [2, -2], [-2, 2]];
-  blocks.forEach(([x, z], i) => routes.push({ x: x * BLOCK, z: z * BLOCK, half: LANE, right: true, start: (i * 0.37) % 1 }));
+  for (let i = 0; i < 4; i++) routes.push({ x: 0, z: 0, half: OUTSIDE, right: false, start: i / 4 });
+  for (let i = 0; i < 25; i++) for (const k of [0, 0.5]) {
+    routes.push({ x: (i % 5 - 2) * BLOCK, z: (Math.floor(i / 5) - 2) * BLOCK, half: LANE, right: true, start: (i * 0.37 + k) % 1 });
+  }
   return routes.slice(0, count);
 }
 
 export class Cars {
-  constructor(parked) {
-    const routes = makeRoutes(parked.length), maker = new PhysicsWorld();
+  // model : { body: blocs, tires: pneus, paints: la couleur de chaque voiture }
+  constructor({ body, tires, paints }, scene) {
+    const routes = makeRoutes(paints.length), maker = new PhysicsWorld();
     const box = half => Object.assign(maker.add({ type: 'box', pos: V(0, -50, 0), half }), { box: new THREE.Box3(), moving: true });
-    this.list = parked.slice(0, routes.length).map((from, i) => ({
-      from, route: routes[i], group: new THREE.Group(), at: { x: 0, z: 0, yaw: 0 }, move: V(0, 0, 0), velocity: V(0, 0, 0),
-      solids: [{ c: box(V(0.95, 0.5, 2.2)), y: 0.65, back: 0 }, { c: box(V(0.875, 0.325, 1.2)), y: 1.45, back: 0.2 }],
-    }));
+    const build = (list, paint) => {
+      const out = new Quads(list.length * 6);
+      for (const [a, b, c, d, e, f, color] of list) out.box([a, b, c], [d, e, f], color < 0 ? paint : color);
+      return out.geometry();
+    };
+    const solid = body.filter(b => b[6] < 0 || !isGlass(b[6])), glass = build(body.filter(b => b[6] >= 0 && isGlass(b[6]))), shells = new Map();
+    const wheel = new THREE.CylinderGeometry(0.38, 0.38, 0.3, 14).rotateZ(Math.PI / 2), rubber = new THREE.MeshStandardMaterial({ color: colorOf(tires[0][6]), roughness: 0.9 });
+    this.wheels = new THREE.InstancedMesh(wheel, rubber, paints.length * tires.length);
+    this.wheels.frustumCulled = false;
+    scene.add(this.wheels);
+    this.hubs = tires.map(([a, b, c, d, e, f]) => V((a + d) / 2, (b + e) / 2, (c + f) / 2));
+    this.list = routes.map((route, i) => {
+      if (!shells.has(paints[i])) shells.set(paints[i], build(solid, paints[i]));
+      const group = new THREE.Group(), windows = new THREE.Mesh(glass, MATERIALS.verre);
+      // les ombres de la ville sont fixes : une tache sombre sous la voiture les remplace
+      group.add(new THREE.Mesh(shells.get(paints[i]), MATERIALS.brillant), windows);
+      scene.add(group);
+      return { route, group, windows, at: { x: 0, z: 0, yaw: 0 }, move: V(0, 0, 0), velocity: V(0, 0, 0),
+        solids: [{ c: box(V(0.95, 0.45, 2.2)), y: 0.65, back: 0 }, { c: box(V(0.875, 0.25, 1.15)), y: 1.34, back: 0.2 }] };
+    });
     this.solids = this.list.flatMap(car => car.solids.map(s => s.c));
     this.carrier = null;
     this.time = null;
-  }
 
-  // retire les voitures garées des objets de la ville et en fait des objets à part
-  detach(meshes, scene, material) {
-    const parts = this.list.map(() => ({ position: [], normal: [], color: [] }));
-    for (const mesh of meshes) {
-      const { index, attributes } = mesh.geometry, { position } = attributes, kept = [];
-      const carOf = v => position.getY(v) < 0 || position.getY(v) > 1.9 ? -1
-        : this.list.findIndex(({ from }) => inside(from, position.getX(v), position.getZ(v)));
-      for (let t = 0; t < index.count; t += 3) {
-        const corners = [0, 1, 2].map(k => index.getX(t + k)), car = carOf(corners[0]);
-        if (car < 0 || corners.some(v => carOf(v) !== car)) { kept.push(...corners); continue; }
-        for (const v of corners) {
-          for (const name of ['position', 'normal', 'color']) {
-            const a = attributes[name];
-            parts[car][name].push(a.getX(v), a.getY(v), a.getZ(v));
-          }
-        }
-      }
-      mesh.geometry.setIndex(kept);
-    }
-    this.list.forEach(({ from, group }, i) => {
-      const geometry = new THREE.BufferGeometry();
-      for (const [name, data] of Object.entries(parts[i])) geometry.setAttribute(name, new THREE.Float32BufferAttribute(data, 3));
-      geometry.translate(-from.x, 0, -from.z).rotateY(-from.yaw);
-      const mesh = new THREE.Mesh(geometry, material);
-      mesh.receiveShadow = false; // les ombres de la ville sont fixes : une tache sombre sous la voiture les remplace
-      group.add(mesh);
-      scene.add(group);
-    });
     this.shadows = new THREE.InstancedMesh(new THREE.PlaneGeometry(2.3, 4.8).rotateX(-Math.PI / 2),
       new THREE.MeshBasicMaterial({ color: 0x000000, transparent: true, opacity: 0.35, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -4, polygonOffsetUnits: -8 }), this.list.length);
     this.shadows.frustumCulled = false;
     scene.add(this.shadows);
+  }
+
+  // les roues suivent leur voiture (même soulevée) ; les vitres sont cachées de loin
+  draw(eyes) {
+    const m = new THREE.Matrix4();
+    this.list.forEach(({ group, windows }, i) => {
+      group.updateMatrix();
+      windows.visible = group.position.distanceTo(eyes) < GLASS_RANGE;
+      this.hubs.forEach((hub, k) => this.wheels.setMatrixAt(i * this.hubs.length + k, m.makeTranslation(hub.x, hub.y, hub.z).premultiply(group.matrix)));
+    });
+    this.wheels.instanceMatrix.needsUpdate = true;
   }
 
   // time : l'heure commune à la salle, en secondes
